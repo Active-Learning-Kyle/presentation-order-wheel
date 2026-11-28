@@ -1047,6 +1047,7 @@ function entryStage(b,now){
 const shellColors=['#bc2e37','#008c78','#d39618','#2367b0','#a24983','#4b883e','#d06a2c','#6154ab','#126e83','#ac354d','#647630','#327bba','#ad7260','#40876a','#98548c'];
 const balls=new Map();
 let bodies=[],lastStep=0,settleUntil=0,flights=0;
+const inFlightPlaces=new Set();
 function ballFace(id,shellId=id){
  const key=shellId*16+id;if(balls.has(key))return balls.get(key);
  const c=document.createElement('canvas');c.width=c.height=160;
@@ -1095,9 +1096,13 @@ function captureBall(run,ball){
  order.push(ball.id);lastTeam=ball.id;wheelPair=null;
  run.chute.push({ball,place:order.length-1,cupAt:null});
  run.gateOpen=false;run.aperture=0;
- drawOrder(true);persist();
+ drawOrder();persist();
  if(!run.reduced){tickNoise(0,1320,.32,.16);tickNoise(.10,560,.22,.05);note(.01,720,.11,.13,'sine',440)}
- $('announcement').textContent=ordinal(order.length)+' to present: Team '+ball.id+'.';
+ $('announcement').textContent='Ball on its way.';
+}
+function revealDeliveredBall(place,id){
+ drawOrder(true,place);
+ $('announcement').textContent=ordinal(place+1)+' to present: Team '+id+'.';
 }
 function advanceChute(run){
  for(const item of run.chute){
@@ -1117,7 +1122,10 @@ function advanceChute(run){
  const ready=run.chute.filter(item=>item.cupAt!==null&&run.time-item.cupAt>=.18);
  if(!ready.length)return;
  run.chute=run.chute.filter(item=>!ready.includes(item));
- for(const item of ready)if(!run.reduced)flyToPlace(item.place,item.ball);
+ for(const item of ready){
+  if(run.reduced)revealDeliveredBall(item.place,item.ball.id);
+  else flyToPlace(item.place,item.ball);
+ }
  persist();syncControls();
 }
 function machineStep(now){
@@ -1210,13 +1218,13 @@ function resumePhysics(saved){
 
 
 function flyToPlace(place,b){
- const id=b.id,slot=$('order').children[place]?.querySelector('.socket');if(!slot)return;
+ const id=b.id,slot=$('order').children[place]?.querySelector('.socket');if(!slot){revealDeliveredBall(place,id);return}
  const m=$('machine').getBoundingClientRect(),dest=slot.getBoundingClientRect(),d=2*radius*m.width/WIDTH;
  const x=m.left+b.x*m.width/WIDTH-d/2,y=m.top+b.y*m.height/HEIGHT-d/2;
  const toX=dest.left+dest.width/2-x-d/2,toY=dest.bottom-dest.height/2-y-d/2;
- flights++;const flight=ballImage(id);flight.src=ballFace(id,b.shell??id).url;flight.alt='';flight.className='flying-ball';Object.assign(flight.style,{left:x+'px',top:y+'px',width:d+'px',height:d+'px'});document.body.append(flight);
+ flights++;inFlightPlaces.add(place);const flight=ballImage(id);flight.src=ballFace(id,b.shell??id).url;flight.alt='';flight.className='flying-ball';Object.assign(flight.style,{left:x+'px',top:y+'px',width:d+'px',height:d+'px'});document.body.append(flight);
  const submerged=Math.max(0,Math.min(65,(b.y+radius-635)*50/radius));const endScale=dest.height/d;const roll=Math.atan2(Math.sin(b.angle),Math.cos(b.angle));flight.style.transformOrigin='center';
- flight.animate([{clipPath:'inset(0 0 '+submerged+'% 0)',transform:'translate(0,0) rotate('+roll+'rad)'},{clipPath:'inset(0)',transform:'translate('+toX*.50+'px,'+(toY*.5-Math.min(68,Math.abs(toX)*.09))+'px) scale('+(1+endScale)/2+')',offset:.5},{clipPath:'inset(0)',transform:'translate('+toX+'px,'+toY+'px) scale('+endScale+')'}],{duration:flightTime,easing:'ease-in-out',fill:'forwards'}).onfinish=()=>{flight.remove();flights--;syncControls()};
+ flight.animate([{clipPath:'inset(0 0 '+submerged+'% 0)',transform:'translate(0,0) rotate('+roll+'rad)'},{clipPath:'inset(0)',transform:'translate('+toX*.50+'px,'+(toY*.5-Math.min(68,Math.abs(toX)*.09))+'px) scale('+(1+endScale)/2+')',offset:.5},{clipPath:'inset(0)',transform:'translate('+toX+'px,'+toY+'px) scale('+endScale+')'}],{duration:flightTime,easing:'ease-in-out',fill:'forwards'}).onfinish=()=>{flight.remove();flights--;inFlightPlaces.delete(place);revealDeliveredBall(place,id)};
 }
 let soundEnabled=true,context=null,volume=null;
 try{soundEnabled=localStorage.getItem('presentation-draw-sound')!=='off'}catch{}
@@ -1552,23 +1560,25 @@ function syncControls(){
  $('newDraw').disabled=busy||!order.length;$('error').hidden=valid;input.setAttribute('aria-invalid',String(!valid));
  let status=lastTeam?ordinal(order.length)+' · Team '+lastTeam:'Ready to draw';
  if(waitingForBalls)status='Loading balls…';
- else if(isBall&&mixer?.chute.length)status='Delivering Team '+mixer.chute[0].ball.id;
+ else if(isBall&&(mixer?.chute.length||flights))status='Ball on its way…';
  else if(isBall&&!over)status=(active?'Drawing one ball':'Gate closed')+' · '+bodies.length+(bodies.length===1?' ball':' balls');
  else if(spin)status=braking?'Slowing down…':ordinal(order.length+1)+' to present';
  $('liveName').textContent=status;
  if(wheelPair&&mode==='wheel'&&over)$('liveName').textContent=ordinal(total-1)+' · Team '+wheelPair[0]+'  /  '+ordinal(total)+' · Team '+wheelPair[1];
 }
-function drawOrder(highlight=false){
+function drawOrder(highlight=false,deliveredPlace=null){
+ const hidden=new Set(isBall?[...(mixer?.chute??[]).map(item=>item.place),...inFlightPlaces]:[]);
+ const visibleCount=order.length-hidden.size;
  const list=$('order');list.replaceChildren();
  for(let i=0;i<total;i++){
-  const li=document.createElement('li'),socket=document.createElement('span'),pos=document.createElement('small'),id=order[i];
+  const li=document.createElement('li'),socket=document.createElement('span'),pos=document.createElement('small'),id=hidden.has(i)?null:order[i];
   socket.className='socket';if(id)socket.append(ballImage(id));else li.className='vacant';
-  if(highlight&&id&&i>=order.length-(wheelPair?2:1))li.className=wheelPair&&i===order.length-1?'new auto-last':'new';
+  if(highlight&&id&&(deliveredPlace===null?i>=order.length-(wheelPair?2:1):i===deliveredPlace))li.className=wheelPair&&i===order.length-1?'new auto-last':'new';
   pos.textContent=ordinal(i+1);li.setAttribute('aria-label',pos.textContent+(id?' · Team '+id:' · waiting'));li.append(socket,pos);list.append(li);
  }
- $('count').textContent=order.length+' / '+total;
- const left=total-order.length;$('remaining').textContent=left?left+(left===1?' team left':' teams left'):'All teams drawn';
- const progress=$('progress');progress.replaceChildren();for(let i=0;i<total;i++){const mark=document.createElement('i');if(i<order.length)mark.className='on';progress.append(mark)}
+ $('count').textContent=visibleCount+' / '+total;
+ const left=total-visibleCount;$('remaining').textContent=left?left+(left===1?' team left':' teams left'):'All teams drawn';
+ const progress=$('progress');progress.replaceChildren();for(let i=0;i<total;i++){const mark=document.createElement('i');if(order[i]&&!hidden.has(i))mark.className='on';progress.append(mark)}
  syncControls();
 }
 function launch(){if(!frame)frame=requestAnimationFrame(tick)}
