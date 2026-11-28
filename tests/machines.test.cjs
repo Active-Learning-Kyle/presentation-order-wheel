@@ -5,8 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script id="draw-mechanics">([\s\S]*?)<\/script>/)[1];
-const {randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, stopWheel, wheelFinishOrder, reelDraw, lockReels, reelPosition, reelSymbols, reelReading} =
-  vm.runInNewContext(script + '\n({randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, stopWheel, wheelFinishOrder, reelDraw, lockReels, reelPosition, reelSymbols, reelReading})');
+const {randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, wheelLampState, stopWheel, wheelFinishOrder, reelDraw, lockReels, reelPosition, reelSymbols, reelReading} =
+  vm.runInNewContext(script + '\n({randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, wheelLampState, stopWheel, wheelFinishOrder, reelDraw, lockReels, reelPosition, reelSymbols, reelReading})');
 
 test('index sampling rejects the incomplete range of 32-bit values', () => {
   const words = [4294967295, 4294967294, 14];
@@ -93,6 +93,24 @@ test('three independent full-number reels brake smoothly and match the eligible 
         }
         assert(run.lanes[0].duration<run.lanes[1].duration && run.lanes[1].duration<run.lanes[2].duration);
       }
+    }
+  }
+});
+
+test('the chasing bulb meets the pointer and remains on its own numbered slice', () => {
+  for(let n=1;n<=15;n++){
+    const ids=Array.from({length:n},(_,i)=>i+1);
+    for(let i=0;i<n;i++){
+      const run=wheelDraw(ids,.13,0,false);
+      stopWheel(run,1247,()=>i);
+      const angle=wheelPosition(run,run.end);
+      const lamp=wheelLampState(ids,angle,run);
+      assert.equal(lamp.id,ids[i]);
+      assert(Math.abs(Math.sin(lamp.head/2))<1e-8);
+      assert.equal(wheelLampState(ids,run.landing,null).id,lamp.id);
+      const t=run.brakeAt;
+      const before=wheelLampState(ids,wheelPosition(run,t-.01),run).head;
+      assert(Math.abs(before-wheelLampState(ids,wheelPosition(run,t+.01),run).head)<.001);
     }
   }
 });

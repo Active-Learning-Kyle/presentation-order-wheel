@@ -517,7 +517,7 @@ body:has(dialog[open]){overflow:hidden}
 </style></head><body>
 <main><header><div><h1>Team Presentation Draw</h1><p class="intro">We&#8217;ll draw teams at random to decide the order of your presentations.</p></div>
 <div class="control-row"><button id="sound" class="sound-toggle" type="button" aria-pressed="true">Sound on</button><div class="setup"><label for="teamCount">Number of teams</label><div class="stepper"><button id="minus" aria-label="Fewer teams">−</button><input id="teamCount" min="1" max="15" step="1" value="9" type="number" required inputmode="numeric" aria-describedby="range"><button id="plus" aria-label="More teams">+</button></div><span class="sr" id="range">Choose 1 to 15 teams.</span><p id="error" class="error" hidden>Enter 1–15 teams.</p></div></div></header>
-<div class="machine-tools"><fieldset class="machine-picker"><legend class="sr">Choose a draw machine</legend><label><input type="radio" name="machine" value="wheel"><span><img alt="" draggable="false">Prize wheel</span></label><label><input type="radio" name="machine" value="ball"><span><img alt="" draggable="false">Ball machine</span></label><label><input type="radio" name="machine" value="reels"><span><img alt="" draggable="false">Number reels</span></label></fieldset><button id="how" type="button">How it works</button></div><div class="layout"><section class="stage" aria-label="Mechanical team draw"><div class="machine" id="machine"><img class="photo" id="plate" alt="" draggable="false"><canvas id="cabinet" class="machine-art" aria-hidden="true"></canvas><button id="wheelFace" type="button" aria-label="Spin wheel" hidden></button><button id="lever" class="lever" aria-label="Pull the machine lever" type="button"></button><button id="pull" class="pull" type="button">Pull lever</button><canvas id="burst" aria-hidden="true"></canvas></div><div class="action-bar"><span id="liveName"></span><button id="go" type="button">Draw team</button></div></section>
+<div class="machine-tools"><fieldset class="machine-picker"><legend class="sr">Choose a draw machine</legend><label><input type="radio" name="machine" value="wheel"><span><img alt="" draggable="false">Prize wheel</span></label><label><input type="radio" name="machine" value="ball"><span><img alt="" draggable="false">Ball machine</span></label><label><input type="radio" name="machine" value="reels"><span><img alt="" draggable="false">Number reels</span></label></fieldset><button id="how" type="button">How it works</button></div><div class="layout"><section class="stage" aria-label="Mechanical team draw"><div class="machine" id="machine"><img class="photo" id="plate" alt="" draggable="false"><canvas id="cabinet" class="machine-art" aria-hidden="true"></canvas><button id="wheelFace" type="button" aria-label="Start" hidden></button><button id="lever" class="lever" aria-label="Start" type="button"></button><button id="pull" class="pull" type="button">Start</button><canvas id="burst" aria-hidden="true"></canvas></div><div class="action-bar"><span id="liveName"></span><button id="go" type="button">Start</button></div></section>
 <section class="panel" aria-labelledby="orderTitle"><div class="panel-header"><div class="panel-title"><h2 id="orderTitle">Speaking order</h2><span id="count" class="count">0 / 9</span></div><div class="progress" id="progress" aria-hidden="true"></div></div>
 <div class="panel-body"><ol id="order" class="rack"></ol></div>
 <div class="panel-foot"><span id="remaining">9 teams left</span><button id="newDraw" class="reset" disabled>New draw</button></div></section></div>
@@ -568,6 +568,23 @@ function stopWheel(run,now,pick=randomIndex){
 }
 
 
+// Bulbs stay on their numbered slices. During braking, ease the chase
+// around the rim to the pointer without changing its phase at the click.
+function wheelLampState(ids,angle,run){
+ const step=fullTurn/ids.length,first=angle+step/2;
+ let head=0;
+ if(run&&!run.reduced){
+  head=2*first;
+  if(run.winner!==null&&angle>=run.brakeFrom){
+   const u=Math.min(1,(angle-run.brakeFrom)/run.distance);
+   const end=2*(run.brakeFrom+run.distance+step/2);
+   const correction=Math.round(end/fullTurn)*fullTurn-end;
+   head+=correction*u*u*(3-2*u);
+  }
+ }
+ const sector=Math.round((head-first)/step);
+ return {head,sector,id:ids[((sector%ids.length)+ids.length)%ids.length]};
+}
 function wheelFinishOrder(ids,first){return ids.length===2?[first,ids.find(id=>id!==first)]:[first]}
 function reelStrip(total,index){
  const numbers=Array.from({length:total},(_,i)=>i+1);
@@ -620,7 +637,7 @@ function reelReading(lanes,elapsed){
 
 </script>
 <script id="drum-physics">const glass={x:557,y:351,rx:292,ry:274},radius=43;
-const timeStep=1/240,gravity=1040;
+const timeStep=1/240,gravity=1360;
 const pointOnGlass=angle=>({x:glass.x+glass.rx*Math.cos(angle),y:glass.y+glass.ry*Math.sin(angle)});
 const lipTop=pointOnGlass(.39),lipBottom=pointOnGlass(1.00);
 const gateLength=Math.hypot(lipBottom.x-lipTop.x,lipBottom.y-lipTop.y);
@@ -650,10 +667,10 @@ function driveBall(ball,air,dt){
   const height=Math.max(0,Math.min(1,(glass.y+glass.ry-ball.y)/(2*glass.ry)));
   const jetX=glass.x+air.shift+air.tilt*height*155,width=74+height*68;
   const offset=ball.x-jetX,core=Math.exp(-.5*(offset/width)**2);
-  const up=3480*air.power*(1-.26*height)*core;
+  const up=5000*air.power*(1-.78*height)*core;
   // The central plume rises, spreads under the lid and recirculates at the sides.
-  const windX=core*air.tilt*(460+height*620)+offset*(height*3.9-1.4)+height*(165+185*air.tilt)+48;
-  const windY=-up+(1-core)*height*440;
+  const windX=core*air.tilt*(680+height*860)+offset*(height*5.1-1.9)+height*(85+260*air.tilt);
+  const windY=-up+(1-core)*height*1010;
   const response=1.35+2.35*core;
   ax=response*(windX-ball.vx);ay=gravity+response*(windY-ball.vy);
  }
@@ -677,7 +694,7 @@ function hitRail(ball,a,b,restitution=.27,friction=.17){
  if(d2>=radius*radius||d2<1e-10)return;
  const d=Math.sqrt(d2);bounce(ball,nx/d,ny/d,radius-d,restitution,friction);
 }
-function closedGlass(ball,wind,open,impacts){
+function closedGlass(ball,wind,bladeTip,impacts){
  const dx=ball.x-glass.x,dy=ball.y-glass.y,rx=glass.rx-radius,ry=glass.ry-radius;
  const distance=Math.hypot(dx/rx,dy/ry);
  if(distance>1){
@@ -690,7 +707,14 @@ function closedGlass(ball,wind,open,impacts){
   }
  }
  if(dx>85&&dy>10){
-  if(!open)hitRail(ball,lipTop,lipBottom,.32);
+  if(bladeTip){
+   const along=(ball.x-lipTop.x)*gateAlong.x+(ball.y-lipTop.y)*gateAlong.y;
+   const length=(bladeTip.x-lipTop.x)*gateAlong.x+(bladeTip.y-lipTop.y)*gateAlong.y;
+   if(along>=0&&along<=length){
+    const depth=radius+gateDistance(ball.x,ball.y);
+    if(depth>0)bounce(ball,-gateNormal.x,-gateNormal.y,depth,wind?.76:.32,.14);
+   }else hitRail(ball,lipTop,bladeTip,wind?.76:.32);
+  }
   hitRail(ball,lipTop,upperGuide,.48);
   hitRail(ball,lipBottom,railBend,.36);
  }
@@ -711,24 +735,26 @@ function collide(a,b,wind,impacts){
  a.omega-=2*grip/radius;b.omega-=2*grip/radius;
 }
 function gateDistance(x,y){return (x-lipTop.x)*gateNormal.x+(y-lipTop.y)*gateNormal.y}
-function crossing(ball){
+function crossing(ball,aperture=1){
  const before=gateDistance(ball.prevX,ball.prevY),after=gateDistance(ball.x,ball.y);
  if(before>0||after<=0||after<=before)return Infinity;
  const f=-before/(after-before);
  const x=ball.prevX+(ball.x-ball.prevX)*f,y=ball.prevY+(ball.y-ball.prevY)*f;
  const along=(x-lipTop.x)*gateAlong.x+(y-lipTop.y)*gateAlong.y;
- return along>=radius-.05&&along<=gateLength-radius+.05?f:Infinity;
+ return along>=gateLength*(1-aperture)+radius-.05&&along<=gateLength-radius+.05?f:Infinity;
 }
 // Return the first centre that cleared the opening during this fixed step.
-function chamberStep(list,dt,air,open,impacts=null){
+function chamberStep(list,dt,air,aperture,impacts=null){
+ const blocked=gateLength*(1-aperture);
+ const bladeTip=blocked>0?{x:lipTop.x+gateAlong.x*blocked,y:lipTop.y+gateAlong.y*blocked}:null;
  for(const b of list){b.prevX=b.x;b.prevY=b.y;driveBall(b,air,dt)}
  for(let pass=0;pass<3;pass++){
   for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)collide(list[i],list[j],!!air,impacts);
-  for(const b of list)closedGlass(b,!!air,open,impacts);
+  for(const b of list)closedGlass(b,!!air,bladeTip,impacts);
  }
- if(!open)return null;
+ if(!aperture)return null;
  let first=null,fraction=Infinity;
- for(const b of list){const f=crossing(b);if(f<fraction){first=b;fraction=f}}
+ for(const b of list){const f=crossing(b,aperture);if(f<fraction){first=b;fraction=f}}
  return first;
 }
 function chuteStep(b){
@@ -738,6 +764,16 @@ function chuteStep(b){
  hitRail(b,lipBottom,railBend,.26);
  hitRail(b,railBend,bowlFloor,.20);
  hitRail(b,bowlFloor,bowlEnd,.18);
+ hitRail(b,bowlEnd,{x:bowlEnd.x,y:548},.23);
+ // The channel floor and cup wall support a ball from the inside, including
+ // at the junction where a second rolling ball can press it against the lip.
+ const a=b.x<=railBend.x?lipBottom:b.x<=bowlFloor.x?railBend:bowlFloor;
+ const end=a===lipBottom?railBend:a===railBend?bowlFloor:bowlEnd;
+ const dx=end.x-a.x,dy=end.y-a.y,len=Math.hypot(dx,dy);
+ const nx=dy/len,ny=-dx/len;
+ const depth=radius-(b.x-a.x)*nx-(b.y-a.y)*ny;
+ if(depth>0)bounce(b,nx,ny,depth,.23,.15);
+ if(b.x>bowlEnd.x-radius)bounce(b,-1,0,b.x-bowlEnd.x+radius,.25,.14);
  // A non-return flap prevents rollback after a ball passes the lip.
  const distance=gateDistance(b.x,b.y);
  if(distance<0)bounce(b,gateNormal.x,gateNormal.y,-distance,.1,.06);
@@ -935,7 +971,7 @@ function restore(){
    if(Number.isFinite(saved.reels?.elapsed)&&saved.reels.elapsed>=0&&Array.isArray(saved.reels.speeds)&&saved.reels.speeds.length===3&&saved.reels.speeds.every(s=>Number.isFinite(s)&&s>0&&s<40))savedFreeReels=saved.reels;
   }
   drawnShells=Object.fromEntries(ids.filter(id=>Number.isInteger(saved.drawnShells?.[id])&&saved.drawnShells[id]>=1&&saved.drawnShells[id]<=15).map(id=>[id,saved.drawnShells[id]]));lastTeam=order.at(-1)||null;finalOpen=saved.finalOpen===true&&order.length===total;restoredPhysics=saved.physics;
-  mode=saved.physics?'ball':savedFreeWheel?'wheel':savedFreeReels?'reels':Object.hasOwn(art,wantedMode)?wantedMode:Object.hasOwn(art,saved.mode)?saved.mode:'ball';isBall=mode==='ball';
+  mode=saved.physics&&(saved.physics.gateOpen!==false||saved.physics.chute?.length)?'ball':savedFreeWheel?'wheel':savedFreeReels?'reels':Object.hasOwn(art,wantedMode)?wantedMode:Object.hasOwn(art,saved.mode)?saved.mode:'ball';isBall=mode==='ball';
   if(saved.wheel&&Array.isArray(saved.wheel.ids)&&saved.wheel.ids.length&&saved.wheel.ids.every(id=>Number.isInteger(id)&&id>=1&&id<=total)&&Number.isFinite(saved.wheel.angle))wheelPose=saved.wheel;
  }catch{}
 }
@@ -998,7 +1034,7 @@ function entryStage(b,now){
 // Each particle is one undrawn team. Coordinates follow the photograph at 1536 × 1024.
 const shellColors=['#bc2e37','#008c78','#d39618','#2367b0','#a24983','#4b883e','#d06a2c','#6154ab','#126e83','#ac354d','#647630','#327bba','#ad7260','#40876a','#98548c'];
 const balls=new Map();
-let bodies=[],lastStep=0,settleUntil=0,flight=null;
+let bodies=[],lastStep=0,settleUntil=0,flights=0;
 function ballFace(id,shellId=id){
  const key=shellId*16+id;if(balls.has(key))return balls.get(key);
  const c=document.createElement('canvas');c.width=c.height=160;
@@ -1024,50 +1060,80 @@ function sprite(g,id,x,y,r,angle=0,shell=id){g.save();g.translate(x,y);g.rotate(
 const flightTime=520;
 let remainder=0,restoredPhysics=null,checkpointAt=0,mixer=null;
 function newBallDraw(now,reduced){
- return {start:now,reduced,air:makeAir(),time:0,openAt:null,winner:null,end:Infinity,cupTime:null,flyTime:null};
+ return {start:now,reduced,air:makeAir(),time:0,gateOpen:false,aperture:0,assigned:false,chute:[]};
 }
-function captureBall(run,b){
- run.winner=b.id;drawnShells[b.id]=b.shell??b.id;pending=b.id;run.capturedAt=run.time;persist();
- endBed();if(!run.reduced){tickNoise(0,1180,.22,.10);note(.01,720,.11,.13,'sine',440)}
+function toggleGate(){
+ const run=mixer??=newBallDraw(performance.now(),reducedMotion());
+ if(!run.assigned){
+  const numbers=shuffled(remainingTeams());
+  bodies.forEach((ball,i)=>{ball.id=numbers[i]});
+  run.assigned=true;
+ }
+ run.gateOpen=!run.gateOpen;
+ if(!run.gateOpen)run.aperture=0;
+ if(!run.audio||!machineBus)startDrawAudio(run);
+ tickNoise(0,run.gateOpen?880:510,.34,.07);
+ syncControls();persist();launch();
+ $('announcement').textContent=run.gateOpen?'Gate open. Balls can leave the drum.':'Gate closed. The balls keep mixing.';
+}
+function captureBall(run,ball){
+ bodies=bodies.filter(other=>other!==ball);
+ drawnShells[ball.id]=ball.shell;
+ order.push(ball.id);lastTeam=ball.id;wheelPair=null;
+ run.chute.push({ball,place:order.length-1,cupAt:null});
+ if(!bodies.length){run.gateOpen=false;run.aperture=0;endBed()}
+ drawOrder(true);persist();
+ if(!run.reduced){tickNoise(0,1180,.22,.10);note(.01,720,.11,.13,'sine',440)}
+ $('announcement').textContent=ordinal(order.length)+' to present: Team '+ball.id+'.';
+}
+function advanceChute(run){
+ for(const item of run.chute){
+  if(item.cupAt!==null)continue;
+  chuteStep(item.ball);
+  if(item.ball.x>=1120&&item.ball.x<=1275&&item.ball.y>=581){
+   item.cupAt=run.time;note(0,535,.16,.33);tickNoise(.04,950,.17,.042);
+  }
+ }
+ // Rolling balls can meet in the channel before dropping into the receiver.
+ for(let i=0;i<run.chute.length;i++){
+  const a=run.chute[i];if(a.cupAt!==null)continue;
+  for(let j=i+1;j<run.chute.length;j++){
+   const b=run.chute[j];if(b.cupAt===null)collide(a.ball,b.ball,false);
+  }
+ }
+ const ready=run.chute.filter(item=>item.cupAt!==null&&run.time-item.cupAt>=.18);
+ if(!ready.length)return;
+ run.chute=run.chute.filter(item=>!ready.includes(item));
+ for(const item of ready)if(!run.reduced)flyToPlace(item.place,item.ball);
+ persist();syncControls();
 }
 function machineStep(now){
- const run=spin||mixer;
- if(run)run.time+=timeStep;
- const free=bodies.filter(b=>entryStage(b,now)&&b.id!==run?.winner);
- const blowing=run&&run.winner===null;
- const open=blowing&&run.openAt!==null&&run.time>=run.openAt;
- const field=blowing?airField(run.air,run.time):null;
- const out=chamberStep(free,timeStep,field,open,blowing&&!run.reduced?impactFrame:null);
- if(out){captureBall(run,out);return}
- if(!run||run.winner===null)return;
- const b=bodies.find(ball=>ball.id===run.winner);
- chuteStep(b);
- if(run.cupTime===null&&b.x>=1120&&b.y>=581&&b.x<=1275){
-  run.cupTime=run.time;
-  note(0,535,.16,.33);note(0,1380,.035,.19);tickNoise(.05,950,.17,.042);
+ const run=mixer;
+ run.time+=timeStep;
+ if(run.gateOpen)run.aperture=Math.min(1,run.aperture+timeStep/gateTravel);
+ const free=bodies.filter(b=>entryStage(b,now));
+ const field=airField(run.air,run.time);
+ if(run.chute.length)advanceChute(run);
+ const out=chamberStep(free,timeStep,field,run.aperture,run.reduced?null:impactFrame);
+ if(out){
+  const crossed=free.filter(b=>Number.isFinite(crossing(b,run.aperture)));
+  crossed.sort((a,b)=>crossing(a,run.aperture)-crossing(b,run.aperture));
+  for(const ball of crossed)captureBall(run,ball);
  }
- if(run.cupTime===null||run.time-run.cupTime<.42)return;
- if(run.flyTime===null){
-  run.flyTime=run.time;
-  if(!run.reduced)flyToPlace(b.id,b);
- }
- if(run.reduced||run.time-run.flyTime>=flightTime/1000)run.end=0;
 }
 function advanceMachine(now){
- if(!spin&&!mixer&&order.length<total){
+ if(!mixer&&order.length<total){
   mixer=newBallDraw(now,reducedMotion());
   if(context?.state==='running')wakeMixerAudio();
  }
  const dt=Math.min(.10,Math.max(0,(now-lastStep)/1000));lastStep=now;
- if(!spin&&(mixer?.reduced||!mixer&&now>=settleUntil)){remainder=0;return}
- if(spin?.reduced){
-  for(let i=0;i<240&&spin.end!==0;i++)machineStep(now);
- }else{
-  remainder+=dt;
-  while(remainder>=timeStep&&spin?.end!==0){machineStep(now-remainder*1000);remainder-=timeStep}
- }
- if(spin&&pending===null&&now-checkpointAt>=750){checkpointAt=now;persist()}
+ if(!mixer||!bodies.length&&!mixer.chute.length)return;
+ remainder+=dt;
+ while(remainder>=timeStep){machineStep(now-remainder*1000);remainder-=timeStep}
+ if((mixer.gateOpen||mixer.chute.length)&&now-checkpointAt>=750){checkpointAt=now;persist()}
 }
+
+
 function drawFrontLip(g){
  const plate=$('plate');if(!plate.complete||!plate.naturalWidth)return;
  // Reuse the foreground of the cabinet photograph so a ball sits inside the brassware.
@@ -1078,31 +1144,22 @@ function drawFrontLip(g){
  g.clip();g.drawImage(plate,0,0,WIDTH,HEIGHT);g.restore();
 }
 function paintBallMachine(now){
- const g=scaledContext($('cabinet'),WIDTH,HEIGHT),run=spin,air=run||mixer;
- const age=air?air.time*1000:0;
- paintAir(g,age,air&&!air.reduced&&air.winner===null?air:null);
- for(const b of bodies){
-  if(b.arrival>now||run?.flyTime!=null&&b.id===run.winner)continue;
-  const pose=run?.still?.find(p=>p.id===b.id)||b;
-  if(b.entering){g.save();g.beginPath();g.rect(glass.x-155,110,310,400);g.clip()}
-  sprite(g,run?b.id:0,pose.x,pose.y,radius,pose.angle,b.shell??b.id);
-  if(b.entering)g.restore();
+ const g=scaledContext($('cabinet'),WIDTH,HEIGHT),run=mixer;
+ paintAir(g,(run?.time||0)*1000,run&&!run.reduced&&bodies.length?run:null);
+ for(const ball of bodies){
+  if(ball.arrival>now)continue;
+  const pose=run?.reduced?(ball.still??={x:ball.x,y:ball.y,angle:ball.angle}):ball;
+  sprite(g,0,pose.x,pose.y,radius,pose.angle,ball.shell);
  }
- paintGate(g,run);
- if(!run||run.reduced)return;
- if(run.winner!==null&&run.flyTime===null)drawFrontLip(g);
- const lamp=(x,y,at,rgb)=>{
-  const t=age-at;if(!Number.isFinite(t)||t<0||t>820)return;
-  light(g,x,y,76,70,rgb,.86*Math.exp(-t/180));
- };
- for(const t of [100,660,1250])lamp(351,828,t,'59,255,202');
- for(const t of [380,930,run.capturedAt*1000,run.cupTime===null?NaN:run.cupTime*1000])lamp(256,828,t,'255,179,70');
+ if(run){
+  for(const {ball} of run.chute)sprite(g,ball.id,ball.x,ball.y,radius,ball.angle,ball.shell);
+  if(run.chute.length)drawFrontLip(g);
+ }
+ paintGate(g,run?.aperture||0);
 }
-// The slide retracts along the outside of the glass. The physics gate opens
-// only after the blade has cleared the full mouth.
+// The collision rail and the visible gate use the same blade position.
 const gateTravel=.20;
-function paintGate(g,run){
- const fraction=run&&run.openAt!==null?Math.max(0,Math.min(1,1+(run.time-run.openAt)/gateTravel)):0;
+function paintGate(g,fraction){
  const dx=gateAlong.x,dy=gateAlong.y;
  const top={x:lipTop.x+3*gateNormal.x,y:lipTop.y+3*gateNormal.y};
  const blade=Math.max(0,(1-fraction)*gateLength);
@@ -1118,28 +1175,36 @@ function paintGate(g,run){
 
 
 function physicsSave(){
- if(!isBall||!spin||spin.winner!==null)return null;
- return {air:spin.air,time:spin.time,openAt:spin.openAt,balls:bodies.map(({id,shell,x,y,vx,vy,angle,omega})=>({id,shell,x,y,vx,vy,angle,omega}))};
+ if(!isBall||!mixer||!mixer.assigned||bodies.some(b=>b.entering))return null;
+ const {air,time,gateOpen,aperture,chute}=mixer;
+ return {air,time,gateOpen,aperture,balls:bodies,chute};
 }
 function resumePhysics(saved){
  if(!isBall||!saved||!Array.isArray(saved.balls)||!saved.air||!Number.isFinite(saved.time)||saved.time<0)return;
  const ids=saved.balls.map(b=>b.id);
  if(ids.length!==total-order.length||new Set(ids).size!==ids.length||ids.some(id=>!Number.isInteger(id)||id<1||id>total||order.includes(id)))return;
  if(!['phase','swing','beat','rate','power','bias'].every(k=>Number.isFinite(saved.air[k])))return;
- if(saved.balls.some(b=>!['x','y','vx','vy','angle','omega'].every(k=>Number.isFinite(b[k]))))return;
- bodies=saved.balls.map(b=>({...b,arrival:0,entering:false}));
- spin=newBallDraw(performance.now(),reducedMotion());spin.air=saved.air;spin.time=saved.time;spin.openAt=Number.isFinite(saved.openAt)?Math.min(saved.openAt,spin.time+.2):spin.time;
- if(spin.reduced)spin.still=bodies.map(b=>({...b}));
+ function validBall(b){return b&&['x','y','vx','vy','angle','omega'].every(k=>Number.isFinite(b[k]))&&Number.isInteger(b.shell)&&b.shell>=1&&b.shell<=teamLimit}
+ if(!saved.balls.every(validBall))return;
+ const run=newBallDraw(performance.now(),reducedMotion());
+ run.air=saved.air;run.time=saved.time;run.assigned=true;
+ // Earlier versions only saved this object while the outlet was opening.
+ run.gateOpen=!!ids.length&&(saved.gateOpen??Number.isFinite(saved.openAt));
+ run.aperture=run.gateOpen?Math.min(1,Math.max(0,saved.aperture??1)):0;
+ const chute=Array.isArray(saved.chute)?saved.chute:[];
+ run.chute=chute.filter(item=>item&&validBall(item.ball)&&order[item.place]===item.ball.id&&(item.cupAt===null||Number.isFinite(item.cupAt)));
+ bodies=saved.balls.map(b=>({...b,arrival:0,entering:false}));mixer=run;
 }
 
-function flyToPlace(id,b){
- const slot=$('order').children[order.length]?.querySelector('.socket');if(!slot)return;
+
+function flyToPlace(place,b){
+ const id=b.id,slot=$('order').children[place]?.querySelector('.socket');if(!slot)return;
  const m=$('machine').getBoundingClientRect(),dest=slot.getBoundingClientRect(),d=2*radius*m.width/WIDTH;
  const x=m.left+b.x*m.width/WIDTH-d/2,y=m.top+b.y*m.height/HEIGHT-d/2;
  const toX=dest.left+dest.width/2-x-d/2,toY=dest.bottom-dest.height/2-y-d/2;
- flight=ballImage(id);flight.src=ballFace(id,b.shell??id).url;flight.alt='';flight.className='flying-ball';Object.assign(flight.style,{left:x+'px',top:y+'px',width:d+'px',height:d+'px'});document.body.append(flight);
+ flights++;const flight=ballImage(id);flight.src=ballFace(id,b.shell??id).url;flight.alt='';flight.className='flying-ball';Object.assign(flight.style,{left:x+'px',top:y+'px',width:d+'px',height:d+'px'});document.body.append(flight);
  const submerged=Math.max(0,Math.min(65,(b.y+radius-635)*50/radius));const endScale=dest.height/d;const roll=Math.atan2(Math.sin(b.angle),Math.cos(b.angle));flight.style.transformOrigin='center';
- flight.animate([{clipPath:'inset(0 0 '+submerged+'% 0)',transform:'translate(0,0) rotate('+roll+'rad)'},{clipPath:'inset(0)',transform:'translate('+toX*.50+'px,'+(toY*.5-Math.min(68,Math.abs(toX)*.09))+'px) scale('+(1+endScale)/2+')',offset:.5},{clipPath:'inset(0)',transform:'translate('+toX+'px,'+toY+'px) scale('+endScale+')'}],{duration:flightTime,easing:'ease-in-out',fill:'forwards'});
+ flight.animate([{clipPath:'inset(0 0 '+submerged+'% 0)',transform:'translate(0,0) rotate('+roll+'rad)'},{clipPath:'inset(0)',transform:'translate('+toX*.50+'px,'+(toY*.5-Math.min(68,Math.abs(toX)*.09))+'px) scale('+(1+endScale)/2+')',offset:.5},{clipPath:'inset(0)',transform:'translate('+toX+'px,'+toY+'px) scale('+endScale+')'}],{duration:flightTime,easing:'ease-in-out',fill:'forwards'}).onfinish=()=>{flight.remove();flights--;syncControls()};
 }
 let soundEnabled=true,context=null,volume=null;
 try{soundEnabled=localStorage.getItem('presentation-draw-sound')!=='off'}catch{}
@@ -1230,7 +1295,7 @@ function startDrawAudio(run){
   run.audio={wallAt:-500,ballAt:-500,cursors:[null,null,null],ratchets:[0,0,0],latches:[false,false,false]};
   if(mode==='wheel'){
    const angle=wheelPosition(run,performance.now());
-   run.audio.sector=Math.floor(-angle*run.ids.length/fullTurn);
+   run.audio.sector=wheelLampState(run.ids,angle,run).sector;
    wheelBling(0,0);
   }else if(mode==='reels'){
    if(elapsed<170){tickNoise(0,470,.48,.10);note(0,150,.17,.09,'triangle',54);tickNoise(.085,1800,.20,.045)}
@@ -1244,11 +1309,11 @@ function soundFrame(run,now){
  if(!machineBus||!soundEnabled||!run.audio)return;
  const a=run.audio;
  if(mode==='wheel'){
-  const sector=Math.floor(-wheelPosition(run,now)*run.ids.length/fullTurn);
+  const {sector}=wheelLampState(run.ids,wheelPosition(run,now),run);
   if(!run.reduced&&sector!==a.sector){a.sector=sector;wheelBling(0,((sector%6)+6)%6)}
   if(run.winner!==null&&now-run.start>=run.end&&!a.chimed){a.chimed=true;note(0,1046.5,.14,.42);note(.10,1318.5,.095,.48)}
  }else if(mode==='ball'){
-  if(!run.reduced&&run.winner===null&&now>=(run.readyAt||0)){
+  if(!run.reduced&&bodies.length){
    runBed('air');const air=airField(run.air,run.time),t=context.currentTime;
    bed.filter.frequency.setTargetAtTime(850+750*air.power,t,.07);bed.gain.gain.setTargetAtTime(.155+.19*Math.min(1.4,air.power),t,.08);
    if(impactFrame.wall>110&&now-a.wallAt>55){pingBall(impactFrame.wall,true);a.wallAt=now}
@@ -1269,7 +1334,7 @@ function soundFrame(run,now){
 }
 
 function wakeMixerAudio(){
- if(!isBall||!mixer||spin||mixer.reduced||!soundEnabled||mixer.audio&&machineBus)return;
+ if(!isBall||!mixer||!bodies.length||mixer.reduced||!soundEnabled||mixer.audio&&machineBus)return;
  startDrawAudio(mixer);
 }
 document.addEventListener('pointerup',wakeMixerAudio);
@@ -1353,28 +1418,28 @@ function paintWheel(now=performance.now()){
  // The hub and light on the pointer stay still while the enamel disk turns.
  const hub=g.createRadialGradient(x-15,y-20,1,x,y,47);hub.addColorStop(0,'#fff0c6');hub.addColorStop(.29,'#d6b574');hub.addColorStop(.57,'#91723d');hub.addColorStop(.64,'#e7cd8e');hub.addColorStop(.81,'#7d5d31');hub.addColorStop(.90,'#f3d397');hub.addColorStop(1,'#4b3828');
  g.fillStyle=hub;g.beginPath();g.arc(x,y,47,0,fullTurn);g.fill();
- paintWheelLamps(g,ids,angle,!!run&&!run.reduced);
  const step=fullTurn/ids.length,phase=((angle%step)+step)%step,nearest=phase>step/2?phase-step:phase;
  const width=.055,deflect=run&&!run.reduced&&Math.abs(nearest)<width?.24*Math.sin(Math.PI*(nearest+width)/(2*width)):0;
  g.save();g.translate(x,y-r-29);g.rotate(-deflect);
  const metal=g.createLinearGradient(-15,0,15,0);metal.addColorStop(0,'#553c21');metal.addColorStop(.27,'#d3a959');metal.addColorStop(.48,'#fff0b8');metal.addColorStop(.59,'#bc944e');metal.addColorStop(1,'#6f542e');
  g.fillStyle=metal;g.strokeStyle='#493119';g.lineWidth=2;g.beginPath();g.moveTo(-12,1);g.quadraticCurveTo(-14,18,-8,35);g.lineTo(0,62);g.lineTo(8,35);g.quadraticCurveTo(15,17,12,1);g.closePath();g.fill();g.stroke();
  g.fillStyle='#c7a06b';g.beginPath();g.arc(0,0,10,0,fullTurn);g.fill();g.fillStyle='#493b2c';g.fillRect(-4,-.8,8,1.6);g.restore();
+ paintWheelLamps(g,ids,angle,run);
 }
-function paintWheelLamps(g,ids,angle,moving){
- const n=ids.length,step=fullTurn/n,r=317,offset=-Math.PI/2+.17;
- const chosen=wheelReading(ids,angle);
+function paintWheelLamps(g,ids,angle,run){
+ const n=ids.length,step=fullTurn/n,r=325,offset=-Math.PI/2;
+ const lamp=wheelLampState(ids,angle,run),chosen=lamp.id;
  g.save();g.translate(wheelCentre.x,wheelCentre.y);
  g.beginPath();g.arc(0,0,r,0,fullTurn);g.lineWidth=8;g.strokeStyle='#443828';g.stroke();
  g.lineWidth=3;g.strokeStyle='#947452';g.stroke();
- const head=offset+angle+step/2;
+ const head=offset+lamp.head;
  const lampColor=id=>{
   const c=parseInt(wheelColors[id-1].slice(1),16);
   const rgb=[c>>16,(c>>8)&255,c&255],peak=Math.max(...rgb);
   return rgb.map(v=>Math.round(12+233*v/peak)).join(',');
  };
  const rgb=lampColor(chosen);
- if(moving){
+ if(run&&!run.reduced){
   for(let j=0;j<12;j++){
    const to=head-j*.032;g.beginPath();g.arc(0,0,r,to-.035,to);
    g.strokeStyle='rgba('+rgb+','+(1-j/12)*.92+')';g.lineWidth=5;g.stroke();
@@ -1383,30 +1448,38 @@ function paintWheelLamps(g,ids,angle,moving){
   light(g,x,y,25,25,rgb,.95);g.beginPath();g.arc(x,y,4.5,0,fullTurn);g.fillStyle='#fff0c9';g.fill();
  }
  for(const [i,id] of ids.entries()){
-  const a=offset-i*step,x=r*Math.cos(a),y=r*Math.sin(a),on=id===chosen,tint=lampColor(id);
-  const half=Math.min(.18,step*.34);
-  g.beginPath();g.arc(0,0,r,a-half,a+half);
-  g.lineCap='round';g.lineWidth=on?10:6;
-  g.strokeStyle='rgba('+tint+','+(on?.93:.48)+')';g.stroke();
-  if(on){
-   g.beginPath();g.arc(0,0,r,a-half*.8,a+half*.8);g.lineWidth=2;g.strokeStyle='#fff2bf';g.stroke();
-   light(g,x,y,43,36,tint,.98);
-  }
-  g.beginPath();g.ellipse(x,y,15,11,0,0,fullTurn);g.fillStyle='#493b2c';g.fill();
-  g.strokeStyle=on?'#fff2ca':'#b29668';g.lineWidth=1.7;g.stroke();
-  const lens=g.createRadialGradient(x-3,y-4,1,x,y,15);
-  lens.addColorStop(0,on?'#fff3cf':'rgba('+tint+',.83)');lens.addColorStop(.55,'rgb('+tint+')');lens.addColorStop(1,'rgb('+tint.split(',').map(c=>Math.round(Number(c)*.37)).join(',')+')');
-  g.beginPath();g.ellipse(x,y,13.5,9.4,0,0,fullTurn);g.fillStyle=lens;g.fill();
-  g.fillStyle='#171a16';g.font='800 16px "Barlow Condensed",Arial,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(id,x,y+.6);
+  const a=offset+angle+(i+.5)*step,x=r*Math.cos(a),y=r*Math.sin(a),on=id===chosen,tint=lampColor(id);
+   const half=Math.min(.18,step*.34);
+  g.beginPath();g.arc(0,0,r,a-half,a+half);g.lineCap='round';g.lineWidth=5;
+  g.strokeStyle='rgba('+tint+','+(on?.85:.45)+')';g.stroke();
+  if(on)light(g,x,y,58,58,tint,.94);
+  g.save();g.translate(x,y);
+  const rim=g.createLinearGradient(-18,-22,15,23);
+  for(const [at,c] of [[0,'#fff0c5'],[.32,'#a17c45'],[.58,'#51361f'],[.83,'#c9a15f'],[1,'#604529']])rim.addColorStop(at,c);
+  g.fillStyle=rim;g.beginPath();g.arc(0,0,24,0,fullTurn);g.fill();
+  g.fillStyle='#3a3026';g.beginPath();g.arc(0,0,21.7,0,fullTurn);g.fill();
+  const lens=g.createRadialGradient(-5,-7,1,0,0,20.5);
+  const shaded=tint.split(',').map(v=>Math.round(Number(v)*(on?.57:.31))).join(',');
+  lens.addColorStop(0,on?'#fff5d3':'rgba('+tint+',.98)');
+  lens.addColorStop(.58,'rgb('+tint+')');lens.addColorStop(1,'rgb('+shaded+')');
+  g.fillStyle=lens;g.beginPath();g.arc(0,0,20.2,0,fullTurn);g.fill();
+  g.fillStyle=on?'#241b12':'#fff6de';g.shadowColor=on?'#ffe8a5':'#423428';g.shadowBlur=2;
+  g.font='800 24px "Barlow Condensed",Arial,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(id,0,1.5);
+  g.shadowBlur=0;g.fillStyle=on?'#fffdf0dd':'#fff4ccd0';
+  g.beginPath();g.ellipse(-7,-12,6.3,2.1,-.43,0,fullTurn);g.fill();
+  g.strokeStyle=on?'#fff4b5':'#e5cba794';g.lineWidth=1.5;
+  g.beginPath();g.arc(0,0,17.2,.55,1.55);g.stroke();g.restore();
+
+
  }
  g.restore();
 }
 
 
 const machineHelp={
- wheel:['Prize wheel','Spin the wheel, then select Stop wheel when you’re ready. Each team has a matching light around the rim. With two teams left, the pointer picks who presents first. The other team takes the last place.'],
- ball:['Ball machine','The air mixes the balls behind a closed gate. Select Open gate to reveal the shuffled numbers and release the gate. The first ball through takes the next place.'],
- reels:['Number reels','Every remaining team has the same chance. Pull once to spin and again to stop. The three reels slow down one by one. Three 7s means Team 7.']
+ wheel:['Prize wheel','Select Start to spin. Select Stop to slow the wheel. Each team has a matching bulb around the rim. With two teams left, the pointer picks who presents first. The other team takes the last place.'],
+ ball:['Ball machine','The balls are always bouncing. Start opens the gate. Stop closes it. While it is open, each ball that bounces through reveals its team and takes the next place.'],
+ reels:['Number reels','Select Start or pull the lever to spin. Select Stop or pull again to finish. The three reels slow down one by one. Three 7s means Team 7.']
 };
 function updateModeView(){
  isBall=mode==='ball';$('plate').src=art[mode];
@@ -1421,7 +1494,7 @@ function updateModeView(){
  $('plate').decode().then(()=>{if(mode!==active)return;if(mode==='reels')createKnob();paintFront()}).catch(()=>{});
 }
 function changeMode(next){
- if(!Object.hasOwn(machineHelp,next)||spin||next===mode)return;
+ if(!Object.hasOwn(machineHelp,next)||spin||ballBusy()||next===mode)return;
  releaseAudio();mixer=null;remainder=0;cleanLights();mode=next;dragAmount=0;wheelPose=null;lastPeg=null;
  if(mode==='ball')populate(!reducedMotion());
  updateModeView();if(isBall&&order.length<total)mixer=newBallDraw(performance.now(),reducedMotion());wakeMixerAudio();persist();drawOrder();paintFront();launch();
@@ -1451,22 +1524,27 @@ function positionControls(){
 
  Object.assign($('pull').style,{left:'46.5%',top:'84.8%',width:'6.4%',height:'5.8%'});
 }
+function ballBusy(){return isBall&&!!(mixer?.gateOpen||mixer?.chute.length||flights)}
 let waitingForBalls=false;
 function syncControls(){
  waitingForBalls=isBall&&bodies.some(b=>b.entering);
- const locked=order.length>0||!!spin,valid=validCount(),over=order.length===total;
+ const busy=!!spin||ballBusy(),locked=order.length>0||busy,valid=validCount(),over=order.length===total;
  input.disabled=locked;$('minus').disabled=locked||(valid&&total===1);$('plus').disabled=locked||(valid&&total===teamLimit);
- document.querySelector('.machine-picker').disabled=!!spin;
- const canStop=!!spin&&!isBall&&spin.winner===null;
- let action=mode==='wheel'?'Spin wheel':mode==='reels'?'Pull lever':'Open gate';
- if(waitingForBalls)action='Loading…';
- else if(over)action='Reveal order';
- else if(spin)action=isBall?'Gate open…':canStop?(mode==='wheel'?'Stop wheel':'Pull to stop'):'Slowing down…';
- for(const key of ['go','lever','pull','wheelFace']){$(key).disabled=!!spin&&!canStop||waitingForBalls||!valid;$(key).setAttribute('aria-label',action)}
- $('go').textContent=action;$('pull').textContent=mode==='reels'?(over?'Order':spin?'Stop':'Pull'):'';
- $('newDraw').disabled=!!spin||!order.length;$('error').hidden=valid;input.setAttribute('aria-invalid',String(!valid));
- $('liveName').textContent=spin?ordinal(order.length+1)+' to present':lastTeam?ordinal(order.length)+' · Team '+lastTeam:isBall?total+(total===1?' ball':' balls')+' in the drum':'Ready to draw';
- if(isBall&&!spin&&!over&&!waitingForBalls)$('liveName').textContent='Gate closed · '+(total-order.length)+(total-order.length===1?' ball':' balls');
+ document.querySelector('.machine-picker').disabled=busy;
+ const braking=!!spin&&spin.winner!==null;
+ const active=isBall?mixer?.gateOpen:!!spin;
+ const action=over?'Reveal order':active?'Stop':'Start';
+ for(const key of ['go','lever','pull','wheelFace']){
+  $(key).disabled=braking||waitingForBalls||over&&busy||!valid;
+  $(key).setAttribute('aria-label',action);
+ }
+ $('go').textContent=action;$('pull').textContent=over?'Order':action;
+ $('newDraw').disabled=busy||!order.length;$('error').hidden=valid;input.setAttribute('aria-invalid',String(!valid));
+ let status=lastTeam?ordinal(order.length)+' · Team '+lastTeam:'Ready to draw';
+ if(waitingForBalls)status='Loading balls…';
+ else if(isBall&&!over)status=(active?'Gate open':'Gate closed')+' · '+bodies.length+(bodies.length===1?' ball':' balls');
+ else if(spin)status=braking?'Slowing down…':ordinal(order.length+1)+' to present';
+ $('liveName').textContent=status;
  if(wheelPair&&mode==='wheel'&&over)$('liveName').textContent=ordinal(total-1)+' · Team '+wheelPair[0]+'  /  '+ordinal(total)+' · Team '+wheelPair[1];
 }
 function drawOrder(highlight=false){
@@ -1485,8 +1563,8 @@ function drawOrder(highlight=false){
 function launch(){if(!frame)frame=requestAnimationFrame(tick)}
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 function updateCount(){
- if(order.length||spin)return;
- if(validCount()){total=input.valueAsNumber;wheelPose=null;persist();populate(!reducedMotion(),true);drawOrder();paintFront();launch()}else syncControls();
+ if(order.length||spin||ballBusy())return;
+ if(validCount()){total=input.valueAsNumber;wheelPose=null;if(mixer)mixer.assigned=false;populate(!reducedMotion(),true);persist();drawOrder();paintFront();launch()}else syncControls();
 }
 function openFinal(sound=true){
  if(order.length!==total||$('finale').open)return;
@@ -1511,18 +1589,18 @@ function tick(now){
   if(mode==='wheel'){wheelPose={ids:spin.ids,angle:spin.landing};pending=wheelReading(wheelPose.ids,wheelPose.angle)}
   if(mode==='reels')pending=reelReading(spin.lanes,spin.end);
   const places=mode==='wheel'?wheelFinishOrder(spin.ids,pending):[pending];
-  wheelPair=places.length===2?places:null;order.push(...places);lastTeam=places.at(-1);pending=null;spin=null;flight?.remove();flight=null;
+  wheelPair=places.length===2?places:null;order.push(...places);lastTeam=places.at(-1);pending=null;spin=null;
   bodies=bodies.filter(b=>!places.includes(b.id));settleUntil=now+550;persist();drawOrder(true);
   $('announcement').textContent=wheelPair?'Team '+wheelPair[0]+' presents before Team '+wheelPair[1]+', the final team. Select Reveal order for the complete lineup.':ordinal(order.length)+' to present: Team '+lastTeam+'. '+(order.length===total?'Select Reveal order for the complete lineup.':$('remaining').textContent+'.');
   if(!isBall&&!reduced){revealStart=now;revealing=true}
  }
  paintFront(now);if(waitingForBalls&&!bodies.some(b=>b.entering))syncControls();if(revealing)machineLights(now);
- if(spin||revealing||isBall&&(now<settleUntil||order.length<total&&!reducedMotion()))launch();
+ if(spin||revealing||isBall&&(ballBusy()||now<settleUntil||bodies.length&&!reducedMotion()))launch();
 }
 function pull(){
  if(waitingForBalls||!validCount())return;
  if(spin){
-  if(isBall||spin.winner!==null)return;
+  if(spin.winner!==null)return;
   const now=performance.now();
   if(!spin.audio||!machineBus)startDrawAudio(spin);
   if(mode==='wheel')stopWheel(spin,now);
@@ -1532,15 +1610,11 @@ function pull(){
   }
   pending=spin.winner;persist();syncControls();$('announcement').textContent='Slowing down.';launch();return;
  }
- if(order.length===total){dragAmount=0;paintFront();openFinal();return}
+ if(order.length===total){if(ballBusy())return;dragAmount=0;paintFront();openFinal();return}
+ if(isBall){toggleGate();return}
  const left=Array.from({length:total},(_,i)=>i+1).filter(id=>!order.includes(id));
  const reduced=reducedMotion(),now=performance.now();cleanLights();
- if(isBall){
-  const labels=shuffled(left);
-  bodies.forEach((body,i)=>{body.id=labels[i]});
-  pending=null;spin=mixer||newBallDraw(now,reduced);mixer=null;spin.start=now;spin.openAt=spin.time+(reduced?0:gateTravel);
-  if(reduced)spin.still=bodies.map(b=>({...b}));
- }else if(mode==='wheel'){
+ if(mode==='wheel'){
   if(!wheelPose)prepareWheel();spin=wheelDraw(left,wheelPose.angle,now,reduced);
   pending=spin.winner;lastPeg=null;
  }else{
@@ -1548,7 +1622,6 @@ function pull(){
  }
  lastStep=now;dragAmount=0;persist();
  if(!spin.audio||!machineBus)startDrawAudio(spin);
- if(isBall)tickNoise(0,880,.37,.08);
  syncControls();$('announcement').textContent='Drawing the next team.';launch();
 }
 $('wheelFace').addEventListener('click',pull);
@@ -1580,7 +1653,7 @@ lever.addEventListener('pointermove',e=>{
 lever.addEventListener('pointerup',e=>{if(drag?.id===e.pointerId){drag=null;dragAmount=0;paintFront()}});
 lever.addEventListener('pointercancel',()=>{drag=null;dragAmount=0;paintFront()});
 lever.addEventListener('click',e=>{if(consumeClick&&e.detail>0){consumeClick=false;return}pull()});
-$('newDraw').addEventListener('click',()=>{if(!spin&&order.length){$('resetDialog').returnValue='cancel';$('resetDialog').showModal()}});
+$('newDraw').addEventListener('click',()=>{if(!spin&&!ballBusy()&&order.length){$('resetDialog').returnValue='cancel';$('resetDialog').showModal()}});
 $('resetDialog').addEventListener('close',()=>{if($('resetDialog').returnValue==='reset')resetDraw()});
 
 window.addEventListener('pagehide',persist);

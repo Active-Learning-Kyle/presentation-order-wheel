@@ -89,3 +89,14 @@ test('air keeps balls moving behind a closed gate; opening it allows a natural e
   }
   assert.fail('no outward crossing after opening the gate');
 });
+
+test('a closing gate sends a ball still inside the mouth back into the drum', () => {
+  const b=atGate(-.2);
+  b.vx=550*physics.gateNormal.x;b.vy=550*physics.gateNormal.y;
+  assert.equal(chamberStep([b],timeStep,physics.airField(air,0),0),null);
+  assert(gateDistance(b.x,b.y)<=-radius+.01);
+  const nose=atGate(-1),outside=atGate(1);
+  const trace={...outside,prevX:nose.x,prevY:nose.y};
+  assert.equal(physics.crossing(trace,.4),Infinity);
+  assert(Number.isFinite(physics.crossing(trace,1)));
+});
