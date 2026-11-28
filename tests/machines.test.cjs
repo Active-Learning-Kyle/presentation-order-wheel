@@ -5,8 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script id="draw-mechanics">([\s\S]*?)<\/script>/)[1];
-const {randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, reelDraw, reelPosition, reelReading} =
-  vm.runInNewContext(script + '\n({randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, reelDraw, reelPosition, reelReading})');
+const {randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, wheelLampCues, wheelLampIndex, wheelFinishOrder, reelDraw, lockReels, reelPosition, reelSymbols, reelReading} =
+  vm.runInNewContext(script + '\n({randomIndex, shuffled, wheelDraw, wheelPosition, wheelReading, wheelLampCues, wheelLampIndex, wheelFinishOrder, reelDraw, lockReels, reelPosition, reelSymbols, reelReading})');
 
 test('index sampling rejects the incomplete range of 32-bit values', () => {
   const words = [4294967295, 4294967294, 14];
@@ -45,22 +45,60 @@ test('every equal wheel sector lands unambiguously under the fixed pointer', () 
   }
 });
 
-test('both fixed digit strips settle on the chosen eligible team, with the left drum stopping first', () => {
-  const eligible = [15, 1, 9, 10, 3];
-  for (let previous=0; previous<=15; previous++) for (let i=0;i<eligible.length;i++) {
-    for (const reduced of [false,true]) {
-      const run=reelDraw(eligible,previous,0,reduced,picks(i,true));
-      assert.equal(reelReading(run.lanes,0),previous);
-      assert.equal(reelReading(run.lanes,run.end),eligible[i]);
-      for(const lane of run.lanes){
-        assert.equal(reelPosition(lane,0),lane.from);
-        assert.equal(reelPosition(lane,lane.duration+300),lane.from+lane.steps);
+test('every light change has exactly one bell cue, and the intervals widen as the wheel slows', () => {
+  for (let n=1;n<=15;n++) {
+    const ids=Array.from({length:n},(_,i)=>i+1);
+    const run=wheelDraw(ids,.72,17,false,picks(n-1,true));
+    const cues=wheelLampCues(run);
+    assert(cues.length>12);
+    for(const [i,cue] of cues.entries()){
+      assert.equal(wheelLampIndex(run,cue.at+.001),cue.lamp);
+      assert.notEqual(wheelLampIndex(run,cue.at-.001),cue.lamp);
+      if(i>=2 && cues[i-2].at>run.duration*.14){
+        assert(cue.at-cues[i-1].at>cues[i-1].at-cues[i-2].at);
       }
+    }
+    assert.equal(cues.at(-1).lamp,0);
+  }
+});
+
+test('the last wheel spin orders both finalists exactly once', () => {
+  for(const [remaining,winner,expected] of [[[2,4],2,[2,4]],[[2,4],4,[4,2]],[[2],2,[2]],[[2,4,7],4,[4]]]){
+    assert.deepEqual(Array.from(wheelFinishOrder(remaining,winner)),expected);
+  }
+});
+
+test('three independent full-number reels brake smoothly and match the eligible team', () => {
+  for(const n of [1,2,9,15]){
+    const ids=Array.from({length:n},(_,i)=>i+1);
+    const eligible=ids.filter(i=>i%2===1 || i===n);
+    for(const reduced of [false,true]) for(let pick=0;pick<eligible.length;pick++){
+      const run=reelDraw(n,null,0,reduced,picks(0,true));
+      assert.equal(run.winner,null);
+      assert.equal(reelReading(run.lanes,run.decisionAt-1),null);
+      for(const lane of run.lanes) assert.deepEqual(Array.from(lane.strip).sort((a,b)=>a-b),ids);
+      if(n>=3 && !reduced){
+        const tuples=new Set();
+        for(let t=200;t<run.decisionAt;t+=47){
+          const symbols=reelSymbols(run.lanes,t);
+          if(new Set(symbols).size===3)tuples.add(symbols.join(','));
+        }
+        assert(tuples.size>=2);
+      }
+      lockReels(run,eligible,()=>pick);
+      lockReels(run,eligible,()=>{throw Error('winner redrawn')});
+      assert.equal(run.winner,eligible[pick]);
+      assert.deepEqual(Array.from(reelSymbols(run.lanes,run.end)),Array(3).fill(run.winner));
+      assert.equal(reelReading(run.lanes,run.end),run.winner);
+      assert.equal(reelReading(run.lanes,run.lanes[2].duration-.01),null);
       if(!reduced){
-        assert(run.lanes[0].duration<run.lanes[1].duration);
-        const t=run.lanes[0].duration;
-        assert.equal(reelPosition(run.lanes[0],t),reelPosition(run.lanes[0],t+10));
-        assert(reelPosition(run.lanes[1],t)<reelPosition(run.lanes[1],t+10));
+        for(const lane of run.lanes){
+          const t=lane.brakeAt,h=.02,pos=reelPosition(lane,t);
+          const left=(pos-reelPosition(lane,t-h))/h,right=(reelPosition(lane,t+h)-pos)/h;
+          assert(Math.abs(left-right)<.00001);
+          assert.equal(reelPosition(lane,lane.duration+100),lane.stop);
+        }
+        assert(run.lanes[0].duration<run.lanes[1].duration && run.lanes[1].duration<run.lanes[2].duration);
       }
     }
   }
