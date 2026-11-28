@@ -588,7 +588,7 @@ function wheelLampState(ids,angle,run){
  const sector=Math.round((head-first)/step);
  return {head,sector,id:ids[((sector%ids.length)+ids.length)%ids.length]};
 }
-function wheelFinishOrder(ids,first){return ids.length===2?[first,ids.find(id=>id!==first)]:[first]}
+function finishDrawOrder(ids,first){return ids.length===2?[first,ids.find(id=>id!==first)]:[first]}
 function reelStrip(total,index){
  const numbers=Array.from({length:total},(_,i)=>i+1);
  if(index===1)return numbers.reverse();
@@ -887,7 +887,7 @@ function renderDrum(g,index,now){
  if(idleStrips[0]?.length!==total)idleStrips=[0,1,2].map(i=>reelStrip(total,i));
  const strip=plan?.strip||idleStrips[index];
  const elapsed=spin?Math.max(0,now-spin.start):0;
- const parked=strip.indexOf(parkedTeam(total,index,lastTeam));
+ const parked=strip.indexOf(parkedTeam(total,index,wheelPair?.[0]??lastTeam));
  const position=plan?spin.reduced&&spin.winner===null?plan.from:reelPosition(plan,elapsed):parked;
  const pitch=fullTurn/(total*Math.ceil(12/total)),edge=Math.sin(pitch*.66);
  let bounce=0;
@@ -984,7 +984,7 @@ let drawnShells={};
 let wheelPair=null,savedFreeReels=null,savedFreeWheel=null;
 let total=9,order=[],lastTeam=null,pending=null,spin=null,dragAmount=0;
 let frame=0,revealStart=-10000,revealing=false;
-function persist(){try{sessionStorage.setItem(storageKey,JSON.stringify({total,order,pending,finalOpen,drawnShells,mode,wheelPair,pendingPair:mode==='wheel'&&pending!==null&&spin?.ids?.length===2?wheelFinishOrder(spin.ids,spin.winner):null,
+function persist(){try{sessionStorage.setItem(storageKey,JSON.stringify({total,order,pending,finalOpen,drawnShells,mode,wheelPair,pendingPair:mode!=='ball'&&pending!==null&&remainingTeams().length===2?finishDrawOrder(remainingTeams(),pending):null,
  freeWheel:mode==='wheel'&&spin&&pending===null?{from:spin.from,elapsed:Math.max(0,performance.now()-spin.start)}:null,
  reels:mode==='reels'&&spin&&spin.winner===null?{elapsed:Math.max(0,performance.now()-spin.start),speeds:spin.lanes.map(l=>l.speed)}:null,
  wheel:mode==='wheel'&&spin&&pending!==null?{ids:spin.ids,angle:spin.landing}:wheelPose,physics:physicsSave()}))}catch{}}
@@ -1077,7 +1077,7 @@ function sprite(g,id,x,y,r,angle=0,shell=id){g.save();g.translate(x,y);g.rotate(
 const flightTime=520;
 let remainder=0,restoredPhysics=null,checkpointAt=0,mixer=null;
 function newBallDraw(now,reduced){
- return {start:now,reduced,time:0,gateOpen:false,aperture:0,assigned:false,mixing:false,release:null,chute:[]};
+ return {start:now,reduced,time:0,gateOpen:false,aperture:0,assigned:false,mixing:false,mixStart:0,release:null,chute:[]};
 }
 function toggleGate(){
  const run=mixer??=newBallDraw(performance.now(),reducedMotion());
@@ -1093,7 +1093,7 @@ function toggleGate(){
   beginBallRelease(run,bodies[randomIndex(bodies.length)]);
  }else{
   run.mixing=true;run.coasting=false;run.quiet=0;
-  run.mixKick=run.time;
+  run.mixStart=run.time;
   for(const b of bodies)aimMixBall(b);
  }
  if(!run.audio||!machineBus)startDrawAudio(run);
@@ -1107,8 +1107,8 @@ function canWorkBall(run){
  return !run?.mixing&&bodies.length-(run?.release?1:0)>1;
 }
 function aimMixBall(b){
- const a=randomIndex(6284)/1000,speed=1550+randomIndex(540);
- b.airX=Math.cos(a)*speed;b.airY=Math.sin(a)*speed;
+ const a=randomIndex(6284)/1000;
+ b.airX=Math.cos(a);b.airY=Math.sin(a);b.airTurn=(randomIndex(241)-120)/100;
 }
 function settleFreeBalls(run,list){
  const drag=Math.exp(-1.95*timeStep),spinDrag=Math.exp(-4.2*timeStep);
@@ -1191,11 +1191,18 @@ function machineStep(now){
  const inDrum=free.filter(b=>b!==run.release?.ball);
  if(!run.reduced){
   if(run.mixing){
-   if(run.time-run.mixKick>=.23){run.mixKick=run.time;for(const b of inDrum)aimMixBall(b)}
-   const thrust=1-Math.exp(-25*timeStep);
+   // The air speed rises smoothly and stays brisk until Stop.
+   const elapsed=Math.max(0,run.time-run.mixStart);
+   const target=1750+2100*(1-Math.exp(-elapsed/2.65));
+   const thrust=1-Math.exp(-15*timeStep);
    for(const b of inDrum){
-    if(!Number.isFinite(b.airX)||!Number.isFinite(b.airY))aimMixBall(b);
-    b.vx+=(b.airX-b.vx)*thrust;b.vy+=(b.airY-b.vy)*thrust;b.omega+=(b.vx*.015-b.omega)*thrust;
+    if(!Number.isFinite(b.airX)||!Number.isFinite(b.airY)||!Number.isFinite(b.airTurn))aimMixBall(b);
+    const speed=Math.hypot(b.vx,b.vy),angle=b.airTurn*timeStep;
+    const dx=speed>1?b.vx/speed:b.airX,dy=speed>1?b.vy/speed:b.airY;
+    const next=speed+(target-speed)*thrust;
+    b.vx=(dx*Math.cos(angle)-dy*Math.sin(angle))*next;
+    b.vy=(dx*Math.sin(angle)+dy*Math.cos(angle))*next;
+    b.omega+=(b.vx*.015-b.omega)*thrust;
    }
    chamberStep(inDrum,timeStep,0,impactFrame);
   }else if(run.coasting){
@@ -1266,7 +1273,7 @@ function paintGate(g,fraction){
 function physicsSave(){
  if(!isBall||!mixer||!mixer.assigned||bodies.some(b=>b.entering))return null;
  const {time,gateOpen,aperture,chute}=mixer;
- return {time,gateOpen,aperture,balls:bodies,chute,mixing:mixer.mixing,coasting:!!mixer.coasting,selected:mixer.release?.ball.id??null};
+ return {time,gateOpen,aperture,balls:bodies,chute,mixing:mixer.mixing,coasting:!!mixer.coasting,mixStart:mixer.mixStart,selected:mixer.release?.ball.id??null};
 }
 function resumePhysics(saved){
  if(!isBall||!saved||!Array.isArray(saved.balls)||!Number.isFinite(saved.time)||saved.time<0)return;
@@ -1283,7 +1290,7 @@ function resumePhysics(saved){
  run.chute=chute.filter(item=>item&&validBall(item.ball)&&order[item.place]===item.ball.id&&(item.cupAt===null||Number.isFinite(item.cupAt)));
  if(run.chute.length){run.gateOpen=false;run.aperture=0}
  bodies=saved.balls.map(b=>({...b,arrival:0,entering:false}));mixer=run;
- run.mixing=saved.mixing===true&&(!run.gateOpen&&!run.chute.length||bodies.length-(run.gateOpen?1:0)>1);run.mixKick=run.time;
+ run.mixing=saved.mixing===true&&(!run.gateOpen&&!run.chute.length||bodies.length-(run.gateOpen?1:0)>1);run.mixStart=Number.isFinite(saved.mixStart)?Math.max(0,Math.min(run.time,saved.mixStart)):run.time;
  run.coasting=!run.reduced&&!run.mixing&&saved.coasting===true;
  if(run.gateOpen){const b=bodies.find(b=>b.id===saved.selected)??bodies[0];if(b)beginBallRelease(run,b)}
  if(run.mixing)run.coasting=false;
@@ -1573,7 +1580,7 @@ function paintWheelLamps(g,ids,angle,run){
 const machineHelp={
  wheel:['Prize wheel','Select Start to spin. Select Stop to slow the wheel. Each team has a matching bulb around the rim. With two teams left, the pointer picks who presents first. The other team takes the last place.'],
  ball:['Ball machine','Select Start to mix the balls. Select Stop to release one ball. Its team is shown after it arrives. When two balls remain, the other team automatically goes last.'],
- reels:['Number reels','Select Start or pull the lever to spin. Select Stop or pull again to finish. The three reels slow down one by one. Three 7s means Team 7.']
+ reels:['Number reels','Select Start or pull the lever to spin. Select Stop or pull again to finish. The three reels slow down one by one. Three 7s means Team 7. When two teams remain, the other team automatically goes last.']
 };
 function updateModeView(){
  isBall=mode==='ball';$('plate').src=art[mode];
@@ -1640,7 +1647,7 @@ function syncControls(){
  else if(isBall&&!over)status=(active?'Mixing balls':'Gate closed')+' · '+bodies.length+(bodies.length===1?' ball':' balls');
  else if(spin)status=braking?'Slowing down…':ordinal(order.length+1)+' to present';
  $('liveName').textContent=status;
- if(wheelPair&&(mode==='wheel'||isBall)&&over)$('liveName').textContent=ordinal(total-1)+' · Team '+wheelPair[0]+'  /  '+ordinal(total)+' · Team '+wheelPair[1];
+ if(wheelPair&&over)$('liveName').textContent=ordinal(total-1)+' · Team '+wheelPair[0]+'  /  '+ordinal(total)+' · Team '+wheelPair[1];
 }
 function drawOrder(highlight=false,deliveredPlace=null){
  const hidden=new Set(isBall?[...(mixer?.chute??[]).map(item=>item.place),...inFlightPlaces]:[]);
@@ -1685,7 +1692,7 @@ function tick(now){
   const reduced=spin.reduced;
   if(mode==='wheel'){wheelPose={ids:spin.ids,angle:spin.landing};pending=wheelReading(wheelPose.ids,wheelPose.angle)}
   if(mode==='reels')pending=reelReading(spin.lanes,spin.end);
-  const places=mode==='wheel'?wheelFinishOrder(spin.ids,pending):[pending];
+  const places=finishDrawOrder(mode==='wheel'?spin.ids:remainingTeams(),pending);
   wheelPair=places.length===2?places:null;order.push(...places);lastTeam=places.at(-1);pending=null;spin=null;
   bodies=bodies.filter(b=>!places.includes(b.id));settleUntil=now+550;persist();drawOrder(true);
   $('announcement').textContent=wheelPair?'Team '+wheelPair[0]+' presents before Team '+wheelPair[1]+', the final team. Select Reveal order for the complete lineup.':ordinal(order.length)+' to present: Team '+lastTeam+'. '+(order.length===total?'Select Reveal order for the complete lineup.':$('remaining').textContent+'.');
