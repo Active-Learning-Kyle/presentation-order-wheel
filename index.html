@@ -696,7 +696,8 @@ function hitRail(ball,a,b,restitution=.27,friction=.17){
  if(d2>=radius*radius||d2<1e-10)return;
  const d=Math.sqrt(d2);bounce(ball,nx/d,ny/d,radius-d,restitution,friction);
 }
-function closedGlass(ball,bladeTip,impacts){
+function closedGlass(ball,bladeTip,impacts,settling=false){
+ const rebound=settling?.27:1,grip=settling?.22:0;
  const dx=ball.x-glass.x,dy=ball.y-glass.y,rx=glass.rx-radius,ry=glass.ry-radius;
  const distance=Math.hypot(dx/rx,dy/ry);
  if(distance>1){
@@ -705,7 +706,7 @@ function closedGlass(ball,bladeTip,impacts){
    const nx=dx/(rx*rx),ny=dy/(ry*ry),len=Math.hypot(nx,ny);
    const penetration=(1-1/distance)*Math.hypot(dx,dy);
    if(impacts)impacts.wall=Math.max(impacts.wall,(ball.vx*nx+ball.vy*ny)/len);
-   bounce(ball,-nx/len,-ny/len,penetration,1,0);
+   bounce(ball,-nx/len,-ny/len,penetration,rebound,grip);
   }
  }
  const padX=ball.x-reboundPad.x,padY=ball.y-reboundPad.y;
@@ -713,7 +714,7 @@ function closedGlass(ball,bladeTip,impacts){
   const dist=Math.hypot(padX,padY),depth=reboundPad.r+radius-dist;
   if(depth>0){
    if(impacts)impacts.wall=Math.max(impacts.wall,-(ball.vx*padX+ball.vy*padY)/dist);
-   bounce(ball,padX/dist,padY/dist,depth,1,0);
+   bounce(ball,padX/dist,padY/dist,depth,rebound,grip);
   }
  }
  if(dx>85&&dy>10){
@@ -722,11 +723,11 @@ function closedGlass(ball,bladeTip,impacts){
    const length=(bladeTip.x-lipTop.x)*gateAlong.x+(bladeTip.y-lipTop.y)*gateAlong.y;
    if(along>=0&&along<=length){
     const depth=radius+gateDistance(ball.x,ball.y);
-    if(depth>0)bounce(ball,-gateNormal.x,-gateNormal.y,depth,1,0);
-   }else hitRail(ball,lipTop,bladeTip,1,0);
+    if(depth>0)bounce(ball,-gateNormal.x,-gateNormal.y,depth,rebound,grip);
+   }else hitRail(ball,lipTop,bladeTip,rebound,grip);
   }
-  hitRail(ball,lipTop,upperGuide,1,0);
-  hitRail(ball,lipBottom,railBend,1,0);
+  hitRail(ball,lipTop,upperGuide,rebound,grip);
+  hitRail(ball,lipBottom,railBend,rebound,grip);
  }
 }
 function collide(a,b,elastic,impacts){
@@ -755,13 +756,13 @@ function crossing(ball,aperture=1){
  return along>=gateLength*(1-aperture)+radius-.05&&along<=gateLength-radius+.05?f:Infinity;
 }
 // Return the first centre that cleared the opening during this fixed step.
-function chamberStep(list,dt,aperture,impacts=null){
+function chamberStep(list,dt,aperture,impacts=null,settling=false){
  const blocked=gateLength*(1-aperture);
  const bladeTip=blocked>0?{x:lipTop.x+gateAlong.x*blocked,y:lipTop.y+gateAlong.y*blocked}:null;
  for(const b of list){b.prevX=b.x;b.prevY=b.y;driveBall(b,aperture,dt)}
  for(let pass=0;pass<3;pass++){
-  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)collide(list[i],list[j],true,impacts);
-  for(const b of list)closedGlass(b,bladeTip,impacts);
+  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)collide(list[i],list[j],!settling,impacts);
+  for(const b of list)closedGlass(b,bladeTip,impacts,settling);
  }
  if(!aperture)return null;
  let first=null,fraction=Infinity;
@@ -1080,32 +1081,46 @@ function newBallDraw(now,reduced){
 }
 function toggleGate(){
  const run=mixer??=newBallDraw(performance.now(),reducedMotion());
- if(run.chute.length||flights)return;
+ if(!canWorkBall(run))return;
  if(!run.assigned){
   const numbers=shuffled(remainingTeams());
   bodies.forEach((ball,i)=>{ball.id=numbers[i]});
   run.assigned=true;
  }
- if(run.gateOpen)return;
+
  if(run.mixing){
   run.mixing=false;run.gateOpen=true;run.aperture=0;
   beginBallRelease(run,bodies[randomIndex(bodies.length)]);
  }else{
-  run.mixing=true;run.mixKick=run.time;
-  for(const b of bodies)kickMixBall(b);
+  run.mixing=true;run.coasting=false;run.quiet=0;
+  run.mixKick=run.time;
+  for(const b of bodies)aimMixBall(b);
  }
  if(!run.audio||!machineBus)startDrawAudio(run);
  tickNoise(0,run.gateOpen?880:510,.34,.07);
  syncControls();persist();launch();
  $('announcement').textContent=run.mixing?'Mixing. Select Stop to draw one ball.':'One ball is on its way.';
 }
-function kickMixBall(b){
- const a=randomIndex(6284)/1000,speed=1150+randomIndex(500);
- b.vx=Math.cos(a)*speed;b.vy=Math.sin(a)*speed;b.omega=b.vx*.015;
+function ballDelivery(run){return !!(run?.gateOpen||run?.chute.length||flights)}
+function canWorkBall(run){
+ if(!ballDelivery(run))return true;
+ return !run?.mixing&&bodies.length-(run?.release?1:0)>1;
+}
+function aimMixBall(b){
+ const a=randomIndex(6284)/1000,speed=1550+randomIndex(540);
+ b.airX=Math.cos(a)*speed;b.airY=Math.sin(a)*speed;
+}
+function settleFreeBalls(run,list){
+ const drag=Math.exp(-1.95*timeStep),spinDrag=Math.exp(-4.2*timeStep);
+ for(const b of list){b.vx*=drag;b.vy*=drag;b.omega*=spinDrag;}
+ chamberStep(list,timeStep,0,impactFrame,true);
+ const still=list.every(b=>Math.hypot(b.x-b.prevX,b.y-b.prevY)<.075&&Math.hypot(b.vx,b.vy)<14&&Math.abs(b.omega)<.31);
+ run.quiet=still?(run.quiet??0)+timeStep:0;
+ if(run.quiet>=.25&&!bodies.some(b=>b.entering))run.coasting=false;
 }
 function beginBallRelease(run,ball){
  const edgeX=(lipTop.x+lipBottom.x)/2,edgeY=(lipTop.y+lipBottom.y)/2;
- if(!run.reduced)run.coastUntil=run.time+1.85;
+ if(!run.reduced){run.coasting=true;run.quiet=0}
  run.release={ball,x:ball.x,y:ball.y,angle:ball.angle,t:run.time,
   x1:edgeX-gateNormal.x*radius,y1:edgeY-gateNormal.y*radius,
   x2:edgeX+gateNormal.x*4,y2:edgeY+gateNormal.y*4};
@@ -1173,21 +1188,23 @@ function machineStep(now){
  if(run.gateOpen)run.aperture=Math.min(1,run.aperture+timeStep/gateTravel);
  const free=bodies.filter(b=>entryStage(b,now));
  if(run.chute.length)advanceChute(run);
- if(!run.mixing&&!run.reduced&&run.time<= (run.coastUntil??0)){
-  const coasting=free.filter(b=>b!==run.release?.ball);
-  const friction=Math.exp(-2.5*timeStep);
-  for(const b of coasting){b.vx*=friction;b.vy*=friction;b.omega*=friction;}
-  chamberStep(coasting,timeStep,0,impactFrame);
- }
- if(run.release){stepBallRelease(run);return}
- if(!run.mixing){
-  if(now<settleUntil&&!run.assigned)chamberStep(free,timeStep,0);
-  return;
- }
+ const inDrum=free.filter(b=>b!==run.release?.ball);
  if(!run.reduced){
-  if(run.time-run.mixKick>=.34){run.mixKick=run.time;for(const b of free)kickMixBall(b)}
-  chamberStep(free,timeStep,0,impactFrame);
+  if(run.mixing){
+   if(run.time-run.mixKick>=.23){run.mixKick=run.time;for(const b of inDrum)aimMixBall(b)}
+   const thrust=1-Math.exp(-25*timeStep);
+   for(const b of inDrum){
+    if(!Number.isFinite(b.airX)||!Number.isFinite(b.airY))aimMixBall(b);
+    b.vx+=(b.airX-b.vx)*thrust;b.vy+=(b.airY-b.vy)*thrust;b.omega+=(b.vx*.015-b.omega)*thrust;
+   }
+   chamberStep(inDrum,timeStep,0,impactFrame);
+  }else if(run.coasting){
+   settleFreeBalls(run,inDrum);
+  }else if(now<settleUntil&&!run.assigned&&(run.quiet??0)<.25){
+   run.coasting=true;run.quiet=0;settleFreeBalls(run,inDrum);
+  }
  }
+ if(run.release)stepBallRelease(run);
 }
 function advanceMachine(now){
  if(!mixer&&order.length<total){
@@ -1249,7 +1266,7 @@ function paintGate(g,fraction){
 function physicsSave(){
  if(!isBall||!mixer||!mixer.assigned||bodies.some(b=>b.entering))return null;
  const {time,gateOpen,aperture,chute}=mixer;
- return {time,gateOpen,aperture,balls:bodies,chute,mixing:mixer.mixing,selected:mixer.release?.ball.id??null};
+ return {time,gateOpen,aperture,balls:bodies,chute,mixing:mixer.mixing,coasting:!!mixer.coasting,selected:mixer.release?.ball.id??null};
 }
 function resumePhysics(saved){
  if(!isBall||!saved||!Array.isArray(saved.balls)||!Number.isFinite(saved.time)||saved.time<0)return;
@@ -1266,8 +1283,10 @@ function resumePhysics(saved){
  run.chute=chute.filter(item=>item&&validBall(item.ball)&&order[item.place]===item.ball.id&&(item.cupAt===null||Number.isFinite(item.cupAt)));
  if(run.chute.length){run.gateOpen=false;run.aperture=0}
  bodies=saved.balls.map(b=>({...b,arrival:0,entering:false}));mixer=run;
- run.mixing=saved.mixing===true&&!run.gateOpen&&!run.chute.length;run.mixKick=run.time;
+ run.mixing=saved.mixing===true&&(!run.gateOpen&&!run.chute.length||bodies.length-(run.gateOpen?1:0)>1);run.mixKick=run.time;
+ run.coasting=!run.reduced&&!run.mixing&&saved.coasting===true;
  if(run.gateOpen){const b=bodies.find(b=>b.id===saved.selected)??bodies[0];if(b)beginBallRelease(run,b)}
+ if(run.mixing)run.coasting=false;
  if(order.length===total-1&&!run.chute.length&&!run.gateOpen&&!run.mixing&&bodies.length===1){
   const last=bodies[0];wheelPair=[order.at(-1),last.id];order.push(last.id);lastTeam=last.id;drawnShells[last.id]=last.shell;bodies=[];
  }
@@ -1390,7 +1409,7 @@ function soundFrame(run,now){
   if(!run.reduced&&sector!==a.sector){a.sector=sector;wheelBling(0,((sector%6)+6)%6)}
   if(run.winner!==null&&now-run.start>=run.end&&!a.chimed){a.chimed=true;note(0,1046.5,.14,.42);note(.10,1318.5,.095,.48)}
  }else if(mode==='ball'){
-  if((run.mixing||run.time<(run.coastUntil??0))&&!run.reduced&&bodies.length){
+  if((run.mixing||run.coasting)&&!run.reduced&&bodies.length){
    if(impactFrame.wall>110&&now-a.wallAt>55){pingBall(impactFrame.wall,true);a.wallAt=now}
    if(impactFrame.ball>130&&now-a.ballAt>67){pingBall(impactFrame.ball,false);a.ballAt=now}
   }
@@ -1610,7 +1629,7 @@ function syncControls(){
  const active=isBall?mixer?.mixing:!!spin;
  const action=over?'Reveal order':active?'Stop':'Start';
  for(const key of ['go','lever','pull','wheelFace']){
-  $(key).disabled=braking||waitingForBalls||isBall&&busy&&!active||over&&busy||!valid;
+  $(key).disabled=braking||waitingForBalls||isBall&&!canWorkBall(mixer)||over&&busy||!valid;
   $(key).setAttribute('aria-label',action);
  }
  $('go').textContent=action;$('pull').textContent=over?'Order':action;
@@ -1642,7 +1661,7 @@ function launch(){if(!frame)frame=requestAnimationFrame(tick)}
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 function updateCount(){
  if(order.length||spin||ballBusy())return;
- if(validCount()){total=input.valueAsNumber;wheelPose=null;if(mixer)mixer.assigned=false;populate(!reducedMotion(),true);persist();drawOrder();paintFront();launch()}else syncControls();
+ if(validCount()){total=input.valueAsNumber;wheelPose=null;if(mixer){mixer.assigned=false;mixer.quiet=0}populate(!reducedMotion(),true);persist();drawOrder();paintFront();launch()}else syncControls();
 }
 function openFinal(sound=true){
  if(order.length!==total||$('finale').open)return;
@@ -1673,7 +1692,7 @@ function tick(now){
   if(!isBall&&!reduced){revealStart=now;revealing=true}
  }
  paintFront(now);if(waitingForBalls&&!bodies.some(b=>b.entering))syncControls();if(revealing)machineLights(now);
- if(spin||revealing||isBall&&(ballBusy()||now<settleUntil||mixer?.time<mixer?.coastUntil&&bodies.length))launch();
+ if(spin||revealing||isBall&&(ballBusy()||now<settleUntil||mixer?.coasting&&bodies.length))launch();
 }
 function pull(){
  if(waitingForBalls||!validCount())return;
