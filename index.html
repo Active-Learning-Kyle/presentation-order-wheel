@@ -1097,7 +1097,7 @@ function toggleGate(){
  if(!run.audio||!machineBus)startDrawAudio(run);
  tickNoise(0,run.gateOpen?880:510,.34,.07);
  syncControls();persist();launch();
- $('announcement').textContent=run.mixing?'Mixing. Select Stop to draw one ball.':'Mixing stopped. One ball is on its way.';
+ $('announcement').textContent=run.mixing?'Mixing. Select Stop to draw one ball.':'One ball is on its way.';
 }
 function kickMixBall(b){
  const a=randomIndex(6284)/1000,speed=1150+randomIndex(500);
@@ -1105,7 +1105,7 @@ function kickMixBall(b){
 }
 function beginBallRelease(run,ball){
  const edgeX=(lipTop.x+lipBottom.x)/2,edgeY=(lipTop.y+lipBottom.y)/2;
- for(const b of bodies){b.vx=0;b.vy=0;b.omega=0;delete b.still}
+ if(!run.reduced)run.coastUntil=run.time+1.85;
  run.release={ball,x:ball.x,y:ball.y,angle:ball.angle,t:run.time,
   x1:edgeX-gateNormal.x*radius,y1:edgeY-gateNormal.y*radius,
   x2:edgeX+gateNormal.x*4,y2:edgeY+gateNormal.y*4};
@@ -1173,6 +1173,12 @@ function machineStep(now){
  if(run.gateOpen)run.aperture=Math.min(1,run.aperture+timeStep/gateTravel);
  const free=bodies.filter(b=>entryStage(b,now));
  if(run.chute.length)advanceChute(run);
+ if(!run.mixing&&!run.reduced&&run.time<= (run.coastUntil??0)){
+  const coasting=free.filter(b=>b!==run.release?.ball);
+  const friction=Math.exp(-2.5*timeStep);
+  for(const b of coasting){b.vx*=friction;b.vy*=friction;b.omega*=friction;}
+  chamberStep(coasting,timeStep,0,impactFrame);
+ }
  if(run.release){stepBallRelease(run);return}
  if(!run.mixing){
   if(now<settleUntil&&!run.assigned)chamberStep(free,timeStep,0);
@@ -1384,7 +1390,7 @@ function soundFrame(run,now){
   if(!run.reduced&&sector!==a.sector){a.sector=sector;wheelBling(0,((sector%6)+6)%6)}
   if(run.winner!==null&&now-run.start>=run.end&&!a.chimed){a.chimed=true;note(0,1046.5,.14,.42);note(.10,1318.5,.095,.48)}
  }else if(mode==='ball'){
-  if(run.mixing&&!run.reduced&&bodies.length){
+  if((run.mixing||run.time<(run.coastUntil??0))&&!run.reduced&&bodies.length){
    if(impactFrame.wall>110&&now-a.wallAt>55){pingBall(impactFrame.wall,true);a.wallAt=now}
    if(impactFrame.ball>130&&now-a.ballAt>67){pingBall(impactFrame.ball,false);a.ballAt=now}
   }
@@ -1667,7 +1673,7 @@ function tick(now){
   if(!isBall&&!reduced){revealStart=now;revealing=true}
  }
  paintFront(now);if(waitingForBalls&&!bodies.some(b=>b.entering))syncControls();if(revealing)machineLights(now);
- if(spin||revealing||isBall&&(ballBusy()||now<settleUntil))launch();
+ if(spin||revealing||isBall&&(ballBusy()||now<settleUntil||mixer?.time<mixer?.coastUntil&&bodies.length))launch();
 }
 function pull(){
  if(waitingForBalls||!validCount())return;
