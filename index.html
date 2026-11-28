@@ -504,7 +504,129 @@ body:has(dialog[open]){overflow:hidden}
 <div class="panel-foot"><span id="remaining">9 teams left</span><button id="newDraw" class="reset" disabled>New draw</button></div></section></div>
 <p class="sr" id="announcement" role="status" aria-live="polite" aria-atomic="true"></p></main>
 <dialog id="resetDialog"><h2>Start a new draw?</h2><p>This clears the current order and lets you choose the number of teams again.</p><form method="dialog"><button value="cancel" autofocus>Keep order</button><button value="reset">New draw</button></form></dialog>
-<dialog id="finale" aria-labelledby="finalTitle" aria-describedby="finalCaption"><canvas id="confetti" aria-hidden="true"></canvas><div class="final-head"><h2 id="finalTitle">Presentation order</h2><p id="finalCaption"></p></div><ol class="final-rack" id="finalOrder"></ol><div class="final-foot"><button type="button" class="final-back" id="back" autofocus>Back to draw</button></div></dialog><script>
+<dialog id="finale" aria-labelledby="finalTitle" aria-describedby="finalCaption"><canvas id="confetti" aria-hidden="true"></canvas><div class="final-head"><h2 id="finalTitle">Presentation order</h2><p id="finalCaption"></p></div><ol class="final-rack" id="finalOrder"></ol><div class="final-foot"><button type="button" class="final-back" id="back" autofocus>Back to draw</button></div></dialog><script id="drum-physics">const glass={x:557,y:351,rx:292,ry:274},radius=43;
+const timeStep=1/120,gravity=1040;
+const pointOnGlass=angle=>({x:glass.x+glass.rx*Math.cos(angle),y:glass.y+glass.ry*Math.sin(angle)});
+const lipTop=pointOnGlass(.39),lipBottom=pointOnGlass(1.00);
+const gateLength=Math.hypot(lipBottom.x-lipTop.x,lipBottom.y-lipTop.y);
+const gateAlong={x:(lipBottom.x-lipTop.x)/gateLength,y:(lipBottom.y-lipTop.y)/gateLength};
+const gateNormal={x:gateAlong.y,y:-gateAlong.x};
+const upperGuide={x:lipTop.x+43,y:lipTop.y+13};
+const railBend={x:1068,y:664},bowlFloor={x:1182,y:679},bowlEnd={x:1286,y:609};
+function makeAir(){
+ const rand=()=>randomIndex(1<<23)/(1<<23);
+ return {phase:rand()*Math.PI*2,swing:rand()*Math.PI*2,beat:rand()*Math.PI*2,
+         rate:.85+rand()*.75,power:.85+rand()*.28,bias:(rand()-.5)*.22};
+}
+function gust(seed,index){
+ let x=Math.imul((seed*1048576|0)^index,0x45d9f3b);x=Math.imul(x^(x>>>16),0x45d9f3b);
+ return ((x^(x>>>16))>>>0)/2147483648-1;
+}
+function airField(air,t){
+ const phase=t/1.46,index=Math.floor(phase),f=phase-index,s=f*f*(3-2*f);
+ const drift=gust(air.phase,index)*(1-s)+gust(air.phase,index+1)*s;
+ const sway=Math.sin(air.phase+t*air.rate*1.62)*.68+Math.sin(air.swing+t*2.83)*.32;
+ const surge=.32+.68*(.5+.5*Math.sin(air.beat+t*2.84+Math.sin(air.swing+t*.91)));
+ return {tilt:sway*.94+drift*.83+air.bias+.15,power:air.power*surge*(1+.16*Math.sin(air.swing+t*6.73)),shift:Math.sin(air.swing+t*2.13)*45};
+}
+function driveBall(ball,air,dt){
+ let ax=-1.1*ball.vx,ay=gravity-.22*ball.vy;
+ if(air){
+  const height=Math.max(0,Math.min(1,(glass.y+glass.ry-ball.y)/(2*glass.ry)));
+  const jetX=glass.x+air.shift+air.tilt*height*155,width=74+height*68;
+  const offset=ball.x-jetX,core=Math.exp(-.5*(offset/width)**2);
+  const up=1560*air.power*(1-.34*height)*core;
+  // The central plume rises, spreads under the lid and recirculates at the sides.
+  const windX=core*air.tilt*(230+height*405)+offset*(height*2.45-.95)+height*(115+125*air.tilt)+35;
+  const windY=-up+(1-core)*height*185;
+  ax=2.65*(windX-ball.vx);ay=gravity+2.65*(windY-ball.vy);
+ }
+ ball.vx+=ax*dt;ball.vy+=ay*dt;
+ ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
+ ball.angle+=ball.omega*dt;ball.omega*=Math.exp(-dt*.42);
+}
+function bounce(ball,nx,ny,depth,restitution,friction){
+ ball.x+=nx*depth;ball.y+=ny*depth;
+ const inbound=ball.vx*nx+ball.vy*ny;if(inbound>=0)return;
+ const impulse=-(1+restitution)*inbound;
+ ball.vx+=nx*impulse;ball.vy+=ny*impulse;
+ const tx=-ny,ty=nx,slip=ball.vx*tx+ball.vy*ty-ball.omega*radius;
+ const grip=Math.min(Math.abs(slip)/3,friction*impulse)*Math.sign(slip);
+ ball.vx-=tx*grip;ball.vy-=ty*grip;ball.omega+=2*grip/radius;
+}
+function hitRail(ball,a,b,restitution=.27,friction=.17){
+ const dx=b.x-a.x,dy=b.y-a.y,lengthSq=dx*dx+dy*dy;
+ const f=lengthSq?Math.min(1,Math.max(0,((ball.x-a.x)*dx+(ball.y-a.y)*dy)/lengthSq)):0;
+ const nx=ball.x-a.x-f*dx,ny=ball.y-a.y-f*dy,d2=nx*nx+ny*ny;
+ if(d2>=radius*radius||d2<1e-10)return;
+ const d=Math.sqrt(d2);bounce(ball,nx/d,ny/d,radius-d,restitution,friction);
+}
+function closedGlass(ball,wind,open){
+ const dx=ball.x-glass.x,dy=ball.y-glass.y,rx=glass.rx-radius,ry=glass.ry-radius;
+ const distance=Math.hypot(dx/rx,dy/ry);
+ if(distance>1){
+  const angle=Math.atan2(dy/ry,dx/rx);
+  if(angle<=.39||angle>=1.00){
+   const nx=dx/(rx*rx),ny=dy/(ry*ry),len=Math.hypot(nx,ny);
+   const penetration=(1-1/distance)*Math.hypot(dx,dy);
+   bounce(ball,-nx/len,-ny/len,penetration,wind?.79:.28,.13);
+  }
+ }
+ if(dx>85&&dy>10){
+  if(!open)hitRail(ball,lipTop,lipBottom,.32);
+  hitRail(ball,lipTop,upperGuide,.48);
+  hitRail(ball,lipBottom,railBend,.36);
+ }
+}
+function collide(a,b,wind){
+ const dx=b.x-a.x,dy=b.y-a.y,dist2=dx*dx+dy*dy;
+ if(dist2>=4*radius*radius)return;
+ const d=Math.sqrt(dist2),nx=d?dx/d:1,ny=d?dy/d:0,push=(2*radius-d)*.5;
+ a.x-=nx*push;a.y-=ny*push;b.x+=nx*push;b.y+=ny*push;
+ const relative=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
+ if(relative<=0)return;
+ const impulse=.5*(1+(wind?.76:Math.min(.43,relative/500)))*relative;
+ a.vx-=impulse*nx;a.vy-=impulse*ny;b.vx+=impulse*nx;b.vy+=impulse*ny;
+ const tx=-ny,ty=nx,slip=(a.vx-b.vx)*tx+(a.vy-b.vy)*ty+radius*(a.omega+b.omega);
+ const grip=Math.sign(slip)*Math.min(Math.abs(slip)/6,.09*impulse);
+ a.vx-=grip*tx;a.vy-=grip*ty;b.vx+=grip*tx;b.vy+=grip*ty;
+ a.omega-=2*grip/radius;b.omega-=2*grip/radius;
+}
+function gateDistance(x,y){return (x-lipTop.x)*gateNormal.x+(y-lipTop.y)*gateNormal.y}
+function crossing(ball){
+ const before=gateDistance(ball.prevX,ball.prevY),after=gateDistance(ball.x,ball.y);
+ if(before>0||after<=0||after<=before)return Infinity;
+ const f=-before/(after-before);
+ const x=ball.prevX+(ball.x-ball.prevX)*f,y=ball.prevY+(ball.y-ball.prevY)*f;
+ const along=(x-lipTop.x)*gateAlong.x+(y-lipTop.y)*gateAlong.y;
+ return along>=radius-.05&&along<=gateLength-radius+.05?f:Infinity;
+}
+// Return the first centre that cleared the opening during this fixed step.
+function chamberStep(list,dt,air,open){
+ for(const b of list){b.prevX=b.x;b.prevY=b.y;driveBall(b,air,dt)}
+ for(let pass=0;pass<3;pass++){
+  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)collide(list[i],list[j],!!air);
+  for(const b of list)closedGlass(b,!!air,open);
+ }
+ if(!open)return null;
+ let first=null,fraction=Infinity;
+ for(const b of list){const f=crossing(b);if(f<fraction){first=b;fraction=f}}
+ return first;
+}
+function chuteStep(b){
+ const dt=timeStep;
+ b.vy+=gravity*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.angle+=b.omega*dt;
+ hitRail(b,lipTop,upperGuide,.22);
+ hitRail(b,lipBottom,railBend,.26);
+ hitRail(b,railBend,bowlFloor,.20);
+ hitRail(b,bowlFloor,bowlEnd,.18);
+ // A non-return flap prevents rollback after a ball passes the lip.
+ const distance=gateDistance(b.x,b.y);
+ if(distance<0)bounce(b,gateNormal.x,gateNormal.y,-distance,.1,.06);
+}
+
+ </script>
+<script>
 
 'use strict';
 
@@ -674,21 +796,17 @@ function randomIndex(count){
  do{crypto.getRandomValues(buf)}while(buf[0]>=cap);
  return buf[0]%count;
 }
-function persist(){try{sessionStorage.setItem(storageKey,JSON.stringify({total,order,pending,finalOpen}))}catch{}}
+function persist(){try{sessionStorage.setItem(storageKey,JSON.stringify({total,order,pending,finalOpen,physics:physicsSave()}))}catch{}}
 function restore(){
  try{
   const current=sessionStorage.getItem(storageKey),saved=JSON.parse(current||sessionStorage.getItem(legacyKey)||'null');
   if(!saved||!Number.isInteger(saved.total)||saved.total<1||saved.total>teamLimit||!Array.isArray(saved.order))return;
   const extra=current?(saved.pending==null?[]:[saved.pending]):(Array.isArray(saved.pending)?saved.pending:[]),ids=saved.order.concat(extra);
   if(ids.some(x=>!Number.isInteger(x)||x<1||x>saved.total)||new Set(ids).size!==ids.length)return;
-  total=saved.total;order=ids;lastTeam=order.at(-1)||null;finalOpen=saved.finalOpen===true&&order.length===total;persist();
+  total=saved.total;order=ids;lastTeam=order.at(-1)||null;finalOpen=saved.finalOpen===true&&order.length===total;restoredPhysics=saved.physics;
  }catch{}
 }
 function validCount(){return input.validity.valid&&Number.isInteger(input.valueAsNumber)&&input.valueAsNumber>=1&&input.valueAsNumber<=teamLimit}
-function airSource(run,t){
- const phase=run.phase+t*.0023;
- return {x:glass.x+Math.sin(phase)*49,y:glass.y+glass.ry-37,bend:Math.sin(phase*.83)*43};
-}
 function paintAir(g,now,age,mix){
  // A perforated outlet sits on the glass floor. The flow widens above it.
  const floor=glass.y+glass.ry-13,metal=g.createLinearGradient(0,floor-5,0,floor+5);
@@ -698,7 +816,7 @@ function paintAir(g,now,age,mix){
  for(let j=-4;j<=4;j++){const x=glass.x+j*10;g.beginPath();g.moveTo(x-2,floor-1);g.lineTo(x+2,floor+1);g.stroke()}
  g.restore();
  if(!mix)return;
- const vent=airSource(spin,age),fade=Math.min(1,age/230);
+ const field=airField(spin.air,spin.time),vent={x:glass.x+field.shift,bend:field.tilt*78},fade=Math.min(1,age/230)*Math.min(1,field.power);
  g.save();g.lineCap='round';
  for(let j=0;j<21;j++){
   const seed=(j*.61803)%1,travel=(age*(.00078+seed*.00042)+seed)%1;
@@ -711,22 +829,7 @@ function paintAir(g,now,age,mix){
  }
  g.restore();
 }
-function acceleration(b,dt,run,now,mix){
- let ax=0,ay=1030,drag=1.4;
- if(mix){
-  const t=now-run.start,vent=airSource(run,t),height=Math.min(1,Math.max(0,(vent.y-b.y)/410));
-  const centre=vent.x+vent.bend*height*1.4,width=72+87*height;
-  const core=Math.exp(-((b.x-centre)**2)/(2*width*width));
-  const z=Math.max(0,Math.min(1,(b.y-glass.y+235)/490));
-  const pulse=.92+.16*Math.sin(t*.007+run.phase);
-  ay-=core*(2250+2180*z)*pulse;
-  // Air spreads under the lid. Downward gravity returns balls along both sides.
-  ax=(b.x-centre)*(1-height)*.85+height*height*(b.x-centre)*8.7+Math.sin(t*.0055+b.id*1.73+run.phase)*(185+100*height);
-  drag=.64;
- }
- b.vx=(b.vx+ax*dt)*Math.exp(-drag*dt);b.vy=(b.vy+ay*dt)*Math.exp(-dt*(mix?.48:.13));
- const speed=Math.hypot(b.vx,b.vy);if(speed>870){b.vx*=870/speed;b.vy*=870/speed}
-}
+// Image-space metres are represented by pixels. All teams use the same mass and radius.
 function populate(enter=false,preserve=false){
  const ids=Array.from({length:total},(_,i)=>i+1).filter(id=>!order.includes(id)),now=performance.now();
  const old=preserve?new Map(bodies.map(b=>[b.id,b])):new Map();
@@ -735,13 +838,17 @@ function populate(enter=false,preserve=false){
   const x=glass.x+(col+(row%2)*.5)*88,y=glass.y+226-row*76;
   if(((x-glass.x)/(glass.rx-radius))**2+((y-glass.y)/(glass.ry-radius))**2<=1.025)spots.push({x,y});
  }
+ // Assign labels to loading positions independently of the airflow and team number.
+ const loaded=[...old.keys()].filter(id=>ids.includes(id)),added=ids.filter(id=>!old.has(id));
+ for(let i=added.length-1;i>0;i--){const j=randomIndex(i+1);[added[i],added[j]]=[added[j],added[i]]}
+ const sequence=loaded.concat(added);
  let next=Math.max(now,...[...old.values()].filter(b=>b.arrival>now).map(b=>b.arrival+145));
- bodies=ids.map((id,i)=>{
+ bodies=sequence.map((id,i)=>{
   if(old.has(id))return old.get(id);
   const base=spots[i];
-  const b={x:base.x,y:base.y,id,vx:0,vy:0,angle:((id*13)%33-16)*.012,arrival:0,entering:false};
+  const b={x:base.x,y:base.y,id,vx:0,vy:0,angle:((id*13)%33-16)*.012,omega:0,arrival:0,entering:false};
   if(enter){
-   b.x=glass.x+[0,-70,69,-37,40][(id-1)%5];b.y=96;b.vx=(randomIndex(101)-50);b.vy=170;
+   b.x=glass.x+[0,-70,69,-37,40][i%5];b.y=96;b.vx=(randomIndex(101)-50);b.vy=170;
    b.arrival=next;b.entering=true;next+=145;
   }
   return b;
@@ -757,7 +864,7 @@ function entryStage(b,now){
 }
 // Each particle is one undrawn team. Coordinates follow the photograph at 1536 × 1024.
 const shellColors=['#bc2e37','#008c78','#d39618','#2367b0','#a24983','#4b883e','#d06a2c','#6154ab','#126e83','#ac354d','#647630','#327bba','#ad7260','#40876a','#98548c'];
-const balls=new Map(),glass={x:557,y:351,rx:292,ry:274},radius=43;
+const balls=new Map();
 let bodies=[],lastStep=0,settleUntil=0,flight=null;
 function ballFace(id){
  if(balls.has(id))return balls.get(id);
@@ -778,97 +885,102 @@ function ballFace(id){
  const item={canvas:c,url:c.toDataURL('image/png')};balls.set(id,item);return item;
 }
 function ballImage(id){const im=new Image();im.src=ballFace(id).url;im.alt='Team '+id;im.draggable=false;return im}
-function moveBalls(dt,now,mix){
- for(const b of bodies){
-  if(!entryStage(b,now)||b.id===spin?.winner&&spin.pathStart)continue;
-  acceleration(b,dt,spin,now,mix);
-  b.x+=b.vx*dt;b.y+=b.vy*dt;b.angle+=(mix?.8: .18)*dt*b.vx/radius;
- }
- const active=bodies.filter(b=>!b.entering&&b.arrival<=now&&!(spin?.pathStart&&b.id===spin.winner));
- for(let iter=0;iter<3;iter++){
-  for(let i=0;i<active.length;i++)for(let j=i+1;j<active.length;j++){
-   const a=active[i],b=active[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.max(.01,Math.hypot(dx,dy));
-   if(d>=radius*2)continue;
-   const nx=dx/d,ny=dy/d,push=(radius*2-d)*.51;
-   a.x-=nx*push;a.y-=ny*push;b.x+=nx*push;b.y+=ny*push;
-   const approach=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
-   if(approach>0){const restitution=mix?.64:Math.min(.38,approach/520);const kick=approach*(1+restitution)/2;a.vx-=kick*nx;a.vy-=kick*ny;b.vx+=kick*nx;b.vy+=kick*ny}
-  }
-  for(const b of active){
-   const rx=glass.rx-radius,ry=glass.ry-radius,dx=b.x-glass.x,dy=b.y-glass.y,len=Math.hypot(dx/rx,dy/ry);
-   if(len<=1)continue;
-   b.x=glass.x+dx/len;b.y=glass.y+dy/len;
-   const n=Math.hypot(dx/(rx*rx),dy/(ry*ry)),nx=dx/(rx*rx)/n,ny=dy/(ry*ry)/n,v=b.vx*nx+b.vy*ny;
-   if(v>0){b.vx-=(mix?1.88:1.24)*v*nx;b.vy-=(mix?1.88:1.24)*v*ny}
-  }
- }
-}
 function sprite(g,id,x,y,r,angle=0){g.save();g.translate(x,y);g.rotate(angle);g.drawImage(ballFace(id).canvas,-r,-r,r*2,r*2);g.restore()}
-const flightTime=520, tau=2*Math.PI;
-function route(p,a,b,c,d){const q=1-p;return q*q*q*a+3*q*q*p*b+3*q*p*p*c+p*p*p*d}
-function guideWinner(run,age){
- const b=bodies.find(b=>b.id===run.winner),dx=b.x-glass.x,dy=b.y-glass.y;
- const startAngle=Math.atan2(dy,dx),exitAngle=-.16;
- const sign=dx*b.vy-dy*b.vx>=0?1:-1;
- let arc=((sign*(exitAngle-startAngle)+tau)%tau)*sign;if(Math.abs(arc)<.26)arc+=tau*sign;
- const radiusAtStart=Math.hypot(dx,dy),turnMs=Math.max(260,Math.abs(arc)/run.turnRate*1000);
- run.pathStart={startAngle,arc,r:radiusAtStart,a:b.angle,at:age,turnMs};
- run.fallAt=age+turnMs;run.rollAt=run.fallAt+435;run.cupAt=run.rollAt+610;run.flyAt=run.cupAt+340;run.end=run.flyAt+flightTime;
- if(soundEnabled&&volume){bell((run.rollAt-age)/1000,880,.10,.28);bell((run.cupAt-age)/1000,1046.5,.16,.66);bell((run.cupAt-age)/1000+.21,1318.51,.12,.69)}
+const flightTime=520;
+let remainder=0,restoredPhysics=null,checkpointAt=0;
+function newBallDraw(now,reduced){
+ return {start:now,reduced,air:makeAir(),time:0,winner:null,end:Infinity,cupTime:null,flyTime:null};
+}
+function captureBall(run,b){
+ run.winner=b.id;pending=b.id;run.capturedAt=run.time;persist();
+ if(!run.reduced&&volume)bell(0,880,.10,.28);
+}
+function machineStep(now){
+ const run=isBall?spin:null;
+ if(run)run.time+=timeStep;
+ const free=bodies.filter(b=>entryStage(b,now)&&b.id!==run?.winner);
+ const open=!!run&&run.winner===null;
+ const field=open?airField(run.air,run.time):null;
+ const out=chamberStep(free,timeStep,field,open);
+ if(out){captureBall(run,out);return}
+ if(!run||run.winner===null)return;
+ const b=bodies.find(ball=>ball.id===run.winner);
+ chuteStep(b);
+ if(run.cupTime===null&&b.x>=1120&&b.y>=581&&b.x<=1275){
+  run.cupTime=run.time;
+  if(!run.reduced&&volume){bell(0,1046.5,.16,.66);bell(.21,1318.51,.12,.69)}
+ }
+ if(run.cupTime===null||run.time-run.cupTime<.42)return;
+ if(run.flyTime===null){
+  run.flyTime=run.time;
+  if(!run.reduced)flyToPlace(b.id,b);
+ }
+ if(run.reduced||run.time-run.flyTime>=flightTime/1000)run.end=0;
+}
+function advanceMachine(now){
+ const dt=Math.min(.10,Math.max(0,(now-lastStep)/1000));lastStep=now;
+ if(!(spin||now<settleUntil||bodies.some(b=>b.entering))){remainder=0;return}
+ if(spin?.reduced){
+  // Run the same gate and contacts off-screen. Yield between batches for input.
+  for(let i=0;i<240&&spin.end!==0;i++)machineStep(now);
+ }else{
+  remainder+=dt;
+  while(remainder>=timeStep&&spin?.end!==0){machineStep(now-remainder*1000);remainder-=timeStep}
+ }
+ if(spin&&pending===null&&now-checkpointAt>=750){checkpointAt=now;persist()}
+}
+function drawFrontLip(g){
+ const plate=$('plate');if(!plate.complete||!plate.naturalWidth)return;
+ // Reuse the foreground of the cabinet photograph so a ball sits inside the brassware.
+ g.save();g.beginPath();
+ g.moveTo(765,552);g.lineTo(1048,627);g.lineTo(1062,663);g.lineTo(753,586);g.closePath();
+ g.moveTo(1045,615);g.bezierCurveTo(1060,647,1302,651,1324,614);
+ g.bezierCurveTo(1314,696,1290,742,1186,752);g.bezierCurveTo(1090,741,1050,699,1045,615);g.closePath();
+ g.clip();g.drawImage(plate,0,0,WIDTH,HEIGHT);g.restore();
 }
 function paintBallMachine(now){
- const g=scaledContext($('cabinet'),WIDTH,HEIGHT),age=spin?Math.max(0,now-spin.start):0;
- const moving=spin&&!spin.reduced;
- if(moving&&age>=spin.mixMs&&!spin.pathStart)guideWinner(spin,age);
- const dt=Math.min(.065,Math.max(0,(now-lastStep)/1000));lastStep=now;
- const mix=moving&&(!spin.pathStart||age<spin.fallAt);
+ const g=scaledContext($('cabinet'),WIDTH,HEIGHT),run=spin;
+ const age=run?run.time*1000:0,mix=run&&!run.reduced&&run.winner===null;
  paintAir(g,now,age,mix);
- if(dt&&(spin||now<settleUntil||bodies.some(b=>b.entering)))for(let k=0;k<4;k++)moveBalls(dt/4,now,mix);
  for(const b of bodies){
-  if(b.arrival>now||moving&&spin.pathStart&&b.id===spin.winner)continue;
-  if(b.entering){
-   g.save();g.beginPath();g.rect(glass.x-155,110,310,400);g.clip();sprite(g,b.id,b.x,b.y,radius,b.angle);g.restore();
-  }else sprite(g,b.id,b.x,b.y,radius,b.angle);
+  if(b.arrival>now||run?.flyTime!=null&&b.id===run.winner)continue;
+  const pose=run?.still?.find(p=>p.id===b.id)||b;
+  if(b.entering){g.save();g.beginPath();g.rect(glass.x-155,110,310,400);g.clip()}
+  sprite(g,b.id,pose.x,pose.y,radius,pose.angle);
+  if(b.entering)g.restore();
  }
- if(moving&&spin.pathStart){
-  const s=spin.pathStart,edge=235;
-  let x,y,a;
-  if(age<spin.fallAt){
-   const p=Math.max(0,Math.min(1,(age-s.at)/s.turnMs)),theta=s.startAngle+s.arc*p;
-   const r=s.r+(edge-s.r)*p;
-   x=glass.x+Math.cos(theta)*r;y=glass.y+Math.sin(theta)*r*(1-.035*p);
-   a=s.a+s.arc*p*2.6;
-  }else if(age<spin.rollAt){
-   const p=(age-spin.fallAt)/(spin.rollAt-spin.fallAt);
-   x=route(p,glass.x+Math.cos(-.16)*edge,801,789,815);
-   y=route(p,glass.y+Math.sin(-.16)*edge*.965,350,464,517);
-   a=s.a+s.arc*2.6+1.4*p;
-  }else if(age<spin.cupAt){
-   const p=(age-spin.rollAt)/(spin.cupAt-spin.rollAt),r=p*p*(2-p);
-   x=route(r,815,900,1116,1182);y=route(r,517,532,586,597)-8*Math.sin(Math.PI*p);
-   a=(s.a+s.arc*2.6+1.4)+r*8.8;
-  }else if(age<spin.flyAt){
-   const p=(age-spin.cupAt)/(spin.flyAt-spin.cupAt);
-   x=1182+7*Math.sin(Math.PI*p*2)*(1-p);y=597-9*Math.sin(Math.PI*p);
-   const end=s.a+s.arc*2.6+10.2;a=Math.atan2(Math.sin(end),Math.cos(end))*(1-p)*(1-p);
-  }else if(!flight)flyToPlace(spin.winner);
-  if(x!==undefined)sprite(g,spin.winner,x,y,radius,a);
- }
- if(moving){
-  const lamp=(x,y,at,rgb)=>{if(!Number.isFinite(at))return;const glow=Math.exp(-Math.max(0,age-at)/180);if(age>=at&&glow>.01)light(g,x,y,78,74,rgb,glow*.94)};
-  for(const at of [100,660,1250])lamp(351,828,at,'59,255,202');
-  for(const at of [380,930,spin.rollAt,spin.cupAt,spin.cupAt+210])lamp(256,828,at,'255,179,70');
-  if(age>spin.cupAt){const t=Math.min(1,(age-spin.cupAt)/500);light(g,1181,625,148,60,'255,192,81',Math.sin(Math.PI*t)*.32)}
- }
+ if(!run||run.reduced)return;
+ if(run.winner!==null&&run.flyTime===null)drawFrontLip(g);
+ const lamp=(x,y,at,rgb)=>{
+  const t=age-at;if(!Number.isFinite(t)||t<0||t>820)return;
+  light(g,x,y,76,70,rgb,.86*Math.exp(-t/180));
+ };
+ for(const t of [100,660,1250])lamp(351,828,t,'59,255,202');
+ for(const t of [380,930,run.capturedAt*1000,run.cupTime===null?NaN:run.cupTime*1000])lamp(256,828,t,'255,179,70');
 }
-function flyToPlace(id){
+function physicsSave(){
+ if(!isBall||!spin||spin.winner!==null)return null;
+ return {air:spin.air,time:spin.time,balls:bodies.map(({id,x,y,vx,vy,angle,omega})=>({id,x,y,vx,vy,angle,omega}))};
+}
+function resumePhysics(saved){
+ if(!isBall||!saved||!Array.isArray(saved.balls)||!saved.air||!Number.isFinite(saved.time)||saved.time<0)return;
+ const ids=saved.balls.map(b=>b.id);
+ if(ids.length!==total-order.length||new Set(ids).size!==ids.length||ids.some(id=>!Number.isInteger(id)||id<1||id>total||order.includes(id)))return;
+ if(!['phase','swing','beat','rate','power','bias'].every(k=>Number.isFinite(saved.air[k])))return;
+ if(saved.balls.some(b=>!['x','y','vx','vy','angle','omega'].every(k=>Number.isFinite(b[k]))))return;
+ bodies=saved.balls.map(b=>({...b,arrival:0,entering:false}));
+ spin=newBallDraw(performance.now(),reducedMotion());spin.air=saved.air;spin.time=saved.time;
+ if(spin.reduced)spin.still=bodies.map(b=>({...b}));
+}
+
+function flyToPlace(id,b){
  const slot=$('order').children[order.length]?.querySelector('.socket');if(!slot)return;
  const m=$('machine').getBoundingClientRect(),dest=slot.getBoundingClientRect(),d=2*radius*m.width/WIDTH;
- const x=m.left+1182*m.width/WIDTH-d/2,y=m.top+596*m.height/HEIGHT-d/2;
- const toX=dest.left+dest.width/2-x-dest.height/2,toY=dest.bottom-y-dest.height;
+ const x=m.left+b.x*m.width/WIDTH-d/2,y=m.top+b.y*m.height/HEIGHT-d/2;
+ const toX=dest.left+dest.width/2-x-d/2,toY=dest.bottom-dest.height/2-y-d/2;
  flight=ballImage(id);flight.alt='';flight.className='flying-ball';Object.assign(flight.style,{left:x+'px',top:y+'px',width:d+'px',height:d+'px'});document.body.append(flight);
- const endScale=dest.height/d;
- flight.animate([{transform:'translate(0,0)'},{transform:'translate('+toX*.50+'px,'+(toY*.5-Math.min(68,Math.abs(toX)*.09))+'px) scale('+(1+endScale)/2+')',offset:.5},{transform:'translate('+toX+'px,'+toY+'px) scale('+endScale+')'}],{duration:flightTime,easing:'ease-in-out',fill:'forwards'});
+ const submerged=Math.max(0,Math.min(65,(b.y+radius-635)*50/radius));const endScale=dest.height/d;const roll=Math.atan2(Math.sin(b.angle),Math.cos(b.angle));flight.style.transformOrigin='center';
+ flight.animate([{clipPath:'inset(0 0 '+submerged+'% 0)',transform:'translate(0,0) rotate('+roll+'rad)'},{clipPath:'inset(0)',transform:'translate('+toX*.50+'px,'+(toY*.5-Math.min(68,Math.abs(toX)*.09))+'px) scale('+(1+endScale)/2+')',offset:.5},{clipPath:'inset(0)',transform:'translate('+toX+'px,'+toY+'px) scale('+endScale+')'}],{duration:flightTime,easing:'ease-in-out',fill:'forwards'});
 }
 let soundEnabled=true,context=null,volume=null;
 try{soundEnabled=localStorage.getItem('presentation-draw-sound')!=='off'}catch{}
@@ -987,6 +1099,7 @@ $('back').addEventListener('click',()=>$('finale').close());
 $('finale').addEventListener('close',()=>{cancelAnimationFrame(celebration);const layer=$('confetti');layer.getContext('2d').clearRect(0,0,layer.width,layer.height);finalOpen=false;persist();$('go').focus({preventScroll:true})});
 function tick(now){
  frame=0;
+ if(isBall)advanceMachine(now);
  if(spin&&now-spin.start>=spin.end){
   const reduced=spin.reduced;lastTeam=pending;order.push(pending);pending=null;spin=null;flight?.remove();flight=null;
   bodies=bodies.filter(b=>b.id!==lastTeam);settleUntil=now+550;persist();drawOrder(true);
@@ -1000,16 +1113,18 @@ function pull(){
  if(spin||waitingForBalls||!validCount())return;
  if(order.length===total){dragAmount=0;paintFront();openFinal();return}
  const left=Array.from({length:total},(_,i)=>i+1).filter(id=>!order.includes(id));
- const winner=left[randomIndex(left.length)],reduced=reducedMotion();
- const lanes=isBall?null:[0,1].map((_,lane)=>{
-  const ids=[lastTeam||0],steps=lane?13:10;
-  for(let i=1;i<steps;i++)ids.push(left[randomIndex(left.length)]);
-  ids.push(winner);return {ids,duration:reduced?1:lane?2390:1730};
- });
- cleanLights();const now=performance.now();pending=winner;spin={winner,start:now,lanes,reduced,fromLever:dragAmount,mixMs:1760+randomIndex(470),phase:randomIndex(6283)/1000,turnRate:4.5+randomIndex(140)/100,end:reduced?75:isBall?Infinity:2595};
- if(!reduced)for(const b of bodies){
-  b.arrival=0;
-  b.vx+=(randomIndex(61)-30);
+ const reduced=reducedMotion(),now=performance.now();cleanLights();
+ if(isBall){
+  pending=null;spin=newBallDraw(now,reduced);remainder=0;
+  if(reduced)spin.still=bodies.map(b=>({...b}));
+ }else{
+  const winner=left[randomIndex(left.length)];pending=winner;
+  const lanes=[0,1].map((_,lane)=>{
+   const ids=[lastTeam||0],steps=lane?13:10;
+   for(let i=1;i<steps;i++)ids.push(left[randomIndex(left.length)]);
+   ids.push(winner);return {ids,duration:reduced?1:lane?2390:1730};
+  });
+  spin={winner,start:now,lanes,reduced,fromLever:dragAmount,end:reduced?75:2595};
  }
  lastStep=now;dragAmount=0;persist();drawChime(reduced);syncControls();$('announcement').textContent='Drawing the next team.';launch();
 }
@@ -1043,7 +1158,8 @@ lever.addEventListener('click',e=>{if(consumeClick&&e.detail>0){consumeClick=fal
 $('newDraw').addEventListener('click',()=>{if(!spin&&order.length){$('resetDialog').returnValue='cancel';$('resetDialog').showModal()}});
 $('resetDialog').addEventListener('close',()=>{if($('resetDialog').returnValue==='reset')resetDraw()});
 
-restore();input.value=String(total);positionControls();populate(!order.length&&!reducedMotion());drawOrder();if(!isBall)createKnob();paintFront();launch();if(finalOpen)openFinal(false);
+window.addEventListener('pagehide',persist);
+restore();input.value=String(total);positionControls();populate(!order.length&&!reducedMotion());resumePhysics(restoredPhysics);persist();drawOrder();if(!isBall)createKnob();paintFront();launch();if(finalOpen)openFinal(false);
 $('plate').decode().then(()=>{if(!isBall)createKnob();paintFront()}).catch(()=>{});
 Promise.all(['800 16px "Barlow Condensed"','700 16px "Montagu Slab"','700 16px "Space Mono"','800 16px "Bricolage Grotesque"'].map(f=>document.fonts.load(f))).then(()=>{
  faces.clear();texturePixels.clear();balls.clear();drawOrder();paintFront();if($('finale').open){[...$('finalOrder').querySelectorAll('img')].forEach((im,i)=>{im.src=ballFace(order[i]).url})}
