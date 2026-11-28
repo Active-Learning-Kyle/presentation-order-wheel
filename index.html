@@ -645,46 +645,41 @@ const gateAlong={x:(lipBottom.x-lipTop.x)/gateLength,y:(lipBottom.y-lipTop.y)/ga
 const gateNormal={x:gateAlong.y,y:-gateAlong.x};
 const upperGuide={x:lipTop.x+43,y:lipTop.y+13};
 const railBend={x:1068,y:664},bowlFloor={x:1182,y:679},bowlEnd={x:1286,y:609};
-function makeAir(){
- const rand=()=>randomIndex(1<<23)/(1<<23);
- return {phase:rand()*Math.PI*2,swing:rand()*Math.PI*2,beat:rand()*Math.PI*2,
-         rate:.85+rand()*.75,power:.85+rand()*.28,bias:(rand()-.5)*.22};
-}
-function gust(seed,index){
- let x=Math.imul((seed*1048576|0)^index,0x45d9f3b);x=Math.imul(x^(x>>>16),0x45d9f3b);
- return ((x^(x>>>16))>>>0)/2147483648-1;
-}
-function airField(air,t){
- const phase=t/.94,index=Math.floor(phase),f=phase-index,s=f*f*(3-2*f);
- const drift=gust(air.phase,index)*(1-s)+gust(air.phase,index+1)*s;
- const sway=Math.sin(air.phase+t*air.rate*2.30)*.68+Math.sin(air.swing+t*2.83)*.32;
- const surge=.50+.50*(.5+.5*Math.sin(air.beat+t*2.84+Math.sin(air.swing+t*.91)));
- return {pulse:.5+.5*Math.sin(t*8.9+air.beat),tilt:sway*.94+drift*.83+air.bias+.15,power:air.power*surge*(1+.16*Math.sin(air.swing+t*6.73)),shift:Math.sin(air.swing+t*2.13)*45};
-}
-function driveBall(ball,air,dt){
+// Free flight is ballistic. The only pressure field is immediately inside
+// the open outlet. Its coupling falls smoothly to zero at the edge.
+const intake={x:(lipTop.x+lipBottom.x)/2,y:(lipTop.y+lipBottom.y)/2,reach:radius*5.6};
+// A shallow rubber rebound pad breaks up repeated near-vertical orbits.
+const reboundPad={x:539,y:651,r:59};
+function driveBall(ball,aperture,dt){
  let ax=0,ay=gravity;
- if(air){
-  // Most of the chamber is a low-drag ballistic flight. Only the lower
-  // plume does appreciable work as a ball passes the powered floor jets.
-  const depth=Math.max(0,Math.min(1,(ball.y-glass.y-83)/129));
-  const plume=depth*depth*(3-2*depth);
-  const offset=(ball.x-glass.x-air.shift-air.tilt*48)/78;
-  const jet=plume*Math.exp(-.5*offset*offset);
-  const flow=jet*16*(.02+.98*(air.pulse??1)**2);
-  const upward=6200*(.82+.33*air.power);
-  ax=flow*(air.tilt*2450-ball.vx)+680*air.tilt-.003*ball.vx;
-  ay+=flow*(-upward-ball.vy)-.003*ball.vy;
- }else{
-  ax=-1.1*ball.vx;ay-=.22*ball.vy;
+ if(aperture){
+  const dx=intake.x-ball.x,dy=intake.y-ball.y;
+  const distance=Math.hypot(dx,dy);
+  if(distance<intake.reach){
+   const coupling=35*aperture*(1-distance/intake.reach)**1.5;
+   const tx=dx+gateNormal.x*radius,ty=dy+gateNormal.y*radius;
+   const scale=900/Math.max(1,Math.hypot(tx,ty));
+   ax=coupling*(tx*scale-ball.vx);ay+=coupling*(ty*scale-ball.vy);
+  }
  }
  ball.x+=dt*(ball.vx+.5*ax*dt);ball.y+=dt*(ball.vy+.5*ay*dt);
- ball.vx+=ax*dt;ball.vy+=ay*dt;
- ball.angle+=ball.omega*dt;ball.omega*=Math.exp(-dt*.16);
+ ball.vx+=ax*dt;ball.vy+=ay*dt;ball.angle+=ball.omega*dt;
 }
-
 function bounce(ball,nx,ny,depth,restitution,friction){
  ball.x+=nx*depth;ball.y+=ny*depth;
- const inbound=ball.vx*nx+ball.vy*ny;if(inbound>=0)return;
+ const inbound=ball.vx*nx+ball.vy*ny;
+ if(restitution===1&&friction===0){
+  // Contact projection changes height. Account for that small position
+  // correction in the gravitational energy of this body alone.
+  const speed2=ball.vx*ball.vx+ball.vy*ball.vy;
+  if(inbound<0){ball.vx-=2*inbound*nx;ball.vy-=2*inbound*ny}
+  if(speed2>0){
+   const scale=Math.sqrt(Math.max(0,1+2*gravity*ny*depth/speed2));
+   ball.vx*=scale;ball.vy*=scale;
+  }
+  return;
+ }
+ if(inbound>=0)return;
  const impulse=-(1+restitution)*inbound;
  ball.vx+=nx*impulse;ball.vy+=ny*impulse;
  const tx=-ny,ty=nx,slip=ball.vx*tx+ball.vy*ty-ball.omega*radius;
@@ -698,7 +693,7 @@ function hitRail(ball,a,b,restitution=.27,friction=.17){
  if(d2>=radius*radius||d2<1e-10)return;
  const d=Math.sqrt(d2);bounce(ball,nx/d,ny/d,radius-d,restitution,friction);
 }
-function closedGlass(ball,wind,bladeTip,impacts){
+function closedGlass(ball,bladeTip,impacts){
  const dx=ball.x-glass.x,dy=ball.y-glass.y,rx=glass.rx-radius,ry=glass.ry-radius;
  const distance=Math.hypot(dx/rx,dy/ry);
  if(distance>1){
@@ -707,7 +702,15 @@ function closedGlass(ball,wind,bladeTip,impacts){
    const nx=dx/(rx*rx),ny=dy/(ry*ry),len=Math.hypot(nx,ny);
    const penetration=(1-1/distance)*Math.hypot(dx,dy);
    if(impacts)impacts.wall=Math.max(impacts.wall,(ball.vx*nx+ball.vy*ny)/len);
-   bounce(ball,-nx/len,-ny/len,penetration,wind?.999:.28,wind?.001:.13);
+   bounce(ball,-nx/len,-ny/len,penetration,1,0);
+  }
+ }
+ const padX=ball.x-reboundPad.x,padY=ball.y-reboundPad.y;
+ if(padY<0&&padY>-(reboundPad.r+radius)){
+  const dist=Math.hypot(padX,padY),depth=reboundPad.r+radius-dist;
+  if(depth>0){
+   if(impacts)impacts.wall=Math.max(impacts.wall,-(ball.vx*padX+ball.vy*padY)/dist);
+   bounce(ball,padX/dist,padY/dist,depth,1,0);
   }
  }
  if(dx>85&&dy>10){
@@ -716,14 +719,14 @@ function closedGlass(ball,wind,bladeTip,impacts){
    const length=(bladeTip.x-lipTop.x)*gateAlong.x+(bladeTip.y-lipTop.y)*gateAlong.y;
    if(along>=0&&along<=length){
     const depth=radius+gateDistance(ball.x,ball.y);
-    if(depth>0)bounce(ball,-gateNormal.x,-gateNormal.y,depth,wind?.999:.32,wind?.001:.14);
-   }else hitRail(ball,lipTop,bladeTip,wind?.999:.32,wind?.001:.17);
+    if(depth>0)bounce(ball,-gateNormal.x,-gateNormal.y,depth,1,0);
+   }else hitRail(ball,lipTop,bladeTip,1,0);
   }
-  hitRail(ball,lipTop,upperGuide,wind?.998:.48,wind?.001:.17);
-  hitRail(ball,lipBottom,railBend,wind?.998:.36,wind?.001:.17);
+  hitRail(ball,lipTop,upperGuide,1,0);
+  hitRail(ball,lipBottom,railBend,1,0);
  }
 }
-function collide(a,b,wind,impacts){
+function collide(a,b,elastic,impacts){
  const dx=b.x-a.x,dy=b.y-a.y,dist2=dx*dx+dy*dy;
  if(dist2>=4*radius*radius)return;
  const d=Math.sqrt(dist2),nx=d?dx/d:1,ny=d?dy/d:0,push=(2*radius-d)*.5;
@@ -731,10 +734,11 @@ function collide(a,b,wind,impacts){
  const relative=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
  if(relative<=0)return;
  if(impacts)impacts.ball=Math.max(impacts.ball,relative);
- const impulse=.5*(1+(wind?.999:Math.min(.43,relative/500)))*relative;
+ const impulse=.5*(1+(elastic?1:Math.min(.43,relative/500)))*relative;
  a.vx-=impulse*nx;a.vy-=impulse*ny;b.vx+=impulse*nx;b.vy+=impulse*ny;
+ if(elastic)return;
  const tx=-ny,ty=nx,slip=(a.vx-b.vx)*tx+(a.vy-b.vy)*ty+radius*(a.omega+b.omega);
- const grip=Math.sign(slip)*Math.min(Math.abs(slip)/6,(wind?.001:.09)*impulse);
+ const grip=Math.sign(slip)*Math.min(Math.abs(slip)/6,.09*impulse);
  a.vx-=grip*tx;a.vy-=grip*ty;b.vx+=grip*tx;b.vy+=grip*ty;
  a.omega-=2*grip/radius;b.omega-=2*grip/radius;
 }
@@ -748,13 +752,13 @@ function crossing(ball,aperture=1){
  return along>=gateLength*(1-aperture)+radius-.05&&along<=gateLength-radius+.05?f:Infinity;
 }
 // Return the first centre that cleared the opening during this fixed step.
-function chamberStep(list,dt,air,aperture,impacts=null){
+function chamberStep(list,dt,aperture,impacts=null){
  const blocked=gateLength*(1-aperture);
  const bladeTip=blocked>0?{x:lipTop.x+gateAlong.x*blocked,y:lipTop.y+gateAlong.y*blocked}:null;
- for(const b of list){b.prevX=b.x;b.prevY=b.y;driveBall(b,air,dt)}
+ for(const b of list){b.prevX=b.x;b.prevY=b.y;driveBall(b,aperture,dt)}
  for(let pass=0;pass<3;pass++){
-  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)collide(list[i],list[j],!!air,impacts);
-  for(const b of list)closedGlass(b,!!air,bladeTip,impacts);
+  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)collide(list[i],list[j],true,impacts);
+  for(const b of list)closedGlass(b,bladeTip,impacts);
  }
  if(!aperture)return null;
  let first=null,fraction=Infinity;
@@ -766,13 +770,24 @@ function chamberStep(list,dt,air,aperture,impacts=null){
    // A fast glancing contact can clear the plane between two samples
    // while the sphere still overlaps the rim at the crossing instant.
    const depth=gateDistance(b.x,b.y);
-   if(depth>0)bounce(b,-gateNormal.x,-gateNormal.y,depth+.001,.94,.012);
+   if(depth>0)bounce(b,-gateNormal.x,-gateNormal.y,depth+.001,1,0);
   }
+ }
+ // The first outward crossing trips the single-ball escapement. Resolve
+ // any other centre at the mouth against the closed gate in the same step.
+ if(first)for(const b of list){
+  if(b!==first)closedGlass(b,lipBottom,impacts);
  }
  return first;
 }
 function chuteStep(b){
  const dt=timeStep;
+ // Damping in the exit sleeve meters the discharge onto the sloping tray.
+ if(b.x<railBend.x){
+  const blend=1-Math.exp(-12*dt);
+  const slope=(railBend.y-lipBottom.y)/(railBend.x-lipBottom.x);
+  b.vx+=(490-b.vx)*blend;b.vy+=(490*slope-b.vy)*blend;
+ }
  b.vy+=gravity*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.angle+=b.omega*dt;
  hitRail(b,lipTop,upperGuide,.22);
  hitRail(b,lipBottom,railBend,.26);
@@ -990,29 +1005,8 @@ function restore(){
  }catch{}
 }
 function validCount(){return input.validity.valid&&Number.isInteger(input.valueAsNumber)&&input.valueAsNumber>=1&&input.valueAsNumber<=teamLimit}
-function paintAir(g,age,run){
- // A perforated outlet sits on the glass floor. The flow widens above it.
- const floor=glass.y+glass.ry-13,metal=g.createLinearGradient(0,floor-5,0,floor+5);
- metal.addColorStop(0,'#847d6480');metal.addColorStop(.45,'#b3ab8e95');metal.addColorStop(1,'#5d63516b');
- g.save();g.fillStyle=metal;g.beginPath();g.ellipse(glass.x,floor,61,6,0,0,2*Math.PI);g.fill();
- g.strokeStyle='#16332bbc';g.lineWidth=2;
- for(let j=-4;j<=4;j++){const x=glass.x+j*10;g.beginPath();g.moveTo(x-2,floor-1);g.lineTo(x+2,floor+1);g.stroke()}
- g.restore();
- if(!run)return;
- const field=airField(run.air,run.time),vent={x:glass.x+field.shift,bend:field.tilt*78},fade=Math.min(1,age/230)*Math.min(1,field.power);
- g.save();g.lineCap='round';
- for(let j=0;j<21;j++){
-  const seed=(j*.61803)%1,travel=(age*(.0016+seed*.00084)+seed)%1;
-  const spread=19+travel*77,drift=Math.sin(j*62.4+travel*5.6)*spread;
-  const x=glass.x+(vent.x-glass.x)*travel+drift+vent.bend*travel*travel;
-  const y=floor-9-travel*(187+105*seed);
-  const alpha=fade*Math.sin(travel*Math.PI)*(.11+.12*seed);
-  g.strokeStyle='rgba(171,227,220,'+alpha+')';g.lineWidth=1.5+seed*2.4;
-  g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+1.5,y-4,x+3*Math.cos(j+travel),y-12-seed*9);g.stroke();
- }
- g.restore();
-}
 // Image-space metres are represented by pixels. All teams use the same mass and radius.
+const entryAngles=[-34,-27,-20,-14,14,20,27,34];
 function populate(enter=false,preserve=false){
  const ids=Array.from({length:total},(_,i)=>i+1).filter(id=>!order.includes(id)),now=performance.now();
  const old=preserve?new Map(bodies.map(b=>[b.id,b])):new Map();
@@ -1021,7 +1015,7 @@ function populate(enter=false,preserve=false){
   const x=glass.x+(col+(row%2)*.5)*88,y=glass.y+226-row*76;
   if(((x-glass.x)/(glass.rx-radius))**2+((y-glass.y)/(glass.ry-radius))**2<=1.025)spots.push({x,y});
  }
- // Assign labels to loading positions independently of the airflow and team number.
+ // Assign labels to loading positions independently of the launch angles.
  const loaded=[...old.keys()].filter(id=>ids.includes(id)),added=ids.filter(id=>!old.has(id));
  for(let i=added.length-1;i>0;i--){const j=randomIndex(i+1);[added[i],added[j]]=[added[j],added[i]]}
  const sequence=loaded.concat(added);
@@ -1029,10 +1023,11 @@ function populate(enter=false,preserve=false){
  bodies=sequence.map((id,i)=>{
   if(old.has(id))return old.get(id);
   const base=spots[i];
-  const sideSpeed=(randomIndex(2)?1:-1)*(360+randomIndex(481));
-  const b={x:base.x,y:base.y,id,shell:id,vx:sideSpeed,vy:1350+randomIndex(451),angle:((id*13)%33-16)*.012,omega:0,arrival:0,entering:false};
+  const angle=entryAngles[randomIndex(entryAngles.length)]*Math.PI/180;
+  const speed=1480+randomIndex(241);
+  const b={x:base.x,y:base.y,id,shell:id,vx:speed*Math.sin(angle),vy:speed*Math.cos(angle),angle,omega:Math.sin(angle)*5,arrival:0,entering:false};
   if(enter){
-   b.x=glass.x+[0,-70,69,-37,40][i%5];b.y=96;
+   b.inletX=glass.x+[0,-48,48,-25,25][i%5];b.x=b.inletX;b.y=96;
    b.arrival=next;b.entering=true;next+=145;
   }
   return b;
@@ -1041,11 +1036,11 @@ function populate(enter=false,preserve=false){
 }
 function entryStage(b,now){
  if(!b.entering)return true;
- const elapsed=now-b.arrival;if(elapsed<0)return false;
- const inletSpeed=280,duration=104000/(inletSpeed+b.vy);
- const t=Math.min(1,elapsed/duration),seconds=t*duration/1000;
- b.y=96+seconds*(inletSpeed+(b.vy-inletSpeed)*t/2);
- if(t>=1){b.entering=false;settleUntil=Math.max(settleUntil,now+1600)}
+ const elapsed=(now-b.arrival)/1000;if(elapsed<0)return false;
+ const fall=52,exitSpeed=Math.sqrt(b.vy*b.vy+2*gravity*fall);
+ const duration=2*fall/(b.vy+exitSpeed),t=Math.min(elapsed,duration);
+ b.x=b.inletX+b.vx*t;b.y=96+b.vy*t+.5*gravity*t*t;
+ if(elapsed>=duration){b.vy=exitSpeed;b.entering=false;settleUntil=Math.max(settleUntil,now+1600)}
  return !b.entering;
 }
 // Each particle is one undrawn team. Coordinates follow the photograph at 1536 × 1024.
@@ -1077,10 +1072,11 @@ function sprite(g,id,x,y,r,angle=0,shell=id){g.save();g.translate(x,y);g.rotate(
 const flightTime=520;
 let remainder=0,restoredPhysics=null,checkpointAt=0,mixer=null;
 function newBallDraw(now,reduced){
- return {start:now,reduced,air:makeAir(),time:0,gateOpen:false,aperture:0,assigned:false,chute:[]};
+ return {start:now,reduced,time:0,gateOpen:false,aperture:0,assigned:false,chute:[]};
 }
 function toggleGate(){
  const run=mixer??=newBallDraw(performance.now(),reducedMotion());
+ if(run.chute.length||flights)return;
  if(!run.assigned){
   const numbers=shuffled(remainingTeams());
   bodies.forEach((ball,i)=>{ball.id=numbers[i]});
@@ -1091,16 +1087,16 @@ function toggleGate(){
  if(!run.audio||!machineBus)startDrawAudio(run);
  tickNoise(0,run.gateOpen?880:510,.34,.07);
  syncControls();persist();launch();
- $('announcement').textContent=run.gateOpen?'Gate open. Balls can leave the drum.':'Gate closed. The balls keep mixing.';
+ $('announcement').textContent=run.gateOpen?'Outlet open for one ball.':'Gate closed. The balls keep mixing.';
 }
 function captureBall(run,ball){
  bodies=bodies.filter(other=>other!==ball);
  drawnShells[ball.id]=ball.shell;
  order.push(ball.id);lastTeam=ball.id;wheelPair=null;
  run.chute.push({ball,place:order.length-1,cupAt:null});
- if(!bodies.length){run.gateOpen=false;run.aperture=0;endBed()}
+ run.gateOpen=false;run.aperture=0;
  drawOrder(true);persist();
- if(!run.reduced){tickNoise(0,1180,.22,.10);note(.01,720,.11,.13,'sine',440)}
+ if(!run.reduced){tickNoise(0,1320,.32,.16);tickNoise(.10,560,.22,.05);note(.01,720,.11,.13,'sine',440)}
  $('announcement').textContent=ordinal(order.length)+' to present: Team '+ball.id+'.';
 }
 function advanceChute(run){
@@ -1111,7 +1107,7 @@ function advanceChute(run){
    item.cupAt=run.time;note(0,535,.16,.33);tickNoise(.04,950,.17,.042);
   }
  }
- // Rolling balls can meet in the channel before dropping into the receiver.
+ // An older saved draw may already have several balls in the channel.
  for(let i=0;i<run.chute.length;i++){
   const a=run.chute[i];if(a.cupAt!==null)continue;
   for(let j=i+1;j<run.chute.length;j++){
@@ -1129,14 +1125,9 @@ function machineStep(now){
  run.time+=timeStep;
  if(run.gateOpen)run.aperture=Math.min(1,run.aperture+timeStep/gateTravel);
  const free=bodies.filter(b=>entryStage(b,now));
- const field=airField(run.air,run.time);
  if(run.chute.length)advanceChute(run);
- const out=chamberStep(free,timeStep,field,run.aperture,run.reduced?null:impactFrame);
- if(out){
-  const crossed=free.filter(b=>Number.isFinite(crossing(b,run.aperture)));
-  crossed.sort((a,b)=>crossing(a,run.aperture)-crossing(b,run.aperture));
-  for(const ball of crossed)captureBall(run,ball);
- }
+ const out=chamberStep(free,timeStep,run.aperture,run.reduced?null:impactFrame);
+ if(out)captureBall(run,out);
 }
 function advanceMachine(now){
  if(!mixer&&order.length<total){
@@ -1162,17 +1153,21 @@ function drawFrontLip(g){
 }
 function paintBallMachine(now){
  const g=scaledContext($('cabinet'),WIDTH,HEIGHT),run=mixer;
- paintAir(g,(run?.time||0)*1000,run&&!run.reduced&&bodies.length?run:null);
+ g.save();g.beginPath();g.ellipse(glass.x,glass.y,glass.rx,glass.ry,0,0,2*Math.PI);g.clip();
+ const rubber=g.createLinearGradient(0,reboundPad.y-reboundPad.r,0,reboundPad.y);
+ rubber.addColorStop(0,'#766e59');rubber.addColorStop(.12,'#373b33');rubber.addColorStop(.50,'#232822');rubber.addColorStop(1,'#151a17');
+ g.beginPath();g.arc(reboundPad.x,reboundPad.y,reboundPad.r,0,Math.PI*2);g.fillStyle=rubber;g.fill();
+ g.lineWidth=2;g.strokeStyle='#b9ac84';g.stroke();g.restore();
  for(const ball of bodies){
   if(ball.arrival>now)continue;
   const pose=run?.reduced?(ball.still??={x:ball.x,y:ball.y,angle:ball.angle}):ball;
   sprite(g,0,pose.x,pose.y,radius,pose.angle,ball.shell);
  }
+ paintGate(g,run?.aperture||0);
  if(run){
   for(const {ball} of run.chute)sprite(g,ball.id,ball.x,ball.y,radius,ball.angle,ball.shell);
   if(run.chute.length)drawFrontLip(g);
  }
- paintGate(g,run?.aperture||0);
 }
 // The collision rail and the visible gate use the same blade position.
 const gateTravel=.20;
@@ -1193,23 +1188,23 @@ function paintGate(g,fraction){
 
 function physicsSave(){
  if(!isBall||!mixer||!mixer.assigned||bodies.some(b=>b.entering))return null;
- const {air,time,gateOpen,aperture,chute}=mixer;
- return {air,time,gateOpen,aperture,balls:bodies,chute};
+ const {time,gateOpen,aperture,chute}=mixer;
+ return {time,gateOpen,aperture,balls:bodies,chute};
 }
 function resumePhysics(saved){
- if(!isBall||!saved||!Array.isArray(saved.balls)||!saved.air||!Number.isFinite(saved.time)||saved.time<0)return;
+ if(!isBall||!saved||!Array.isArray(saved.balls)||!Number.isFinite(saved.time)||saved.time<0)return;
  const ids=saved.balls.map(b=>b.id);
  if(ids.length!==total-order.length||new Set(ids).size!==ids.length||ids.some(id=>!Number.isInteger(id)||id<1||id>total||order.includes(id)))return;
- if(!['phase','swing','beat','rate','power','bias'].every(k=>Number.isFinite(saved.air[k])))return;
  function validBall(b){return b&&['x','y','vx','vy','angle','omega'].every(k=>Number.isFinite(b[k]))&&Number.isInteger(b.shell)&&b.shell>=1&&b.shell<=teamLimit}
  if(!saved.balls.every(validBall))return;
  const run=newBallDraw(performance.now(),reducedMotion());
- run.air=saved.air;run.time=saved.time;run.assigned=true;
+ run.time=saved.time;run.assigned=true;
  // Earlier versions only saved this object while the outlet was opening.
  run.gateOpen=!!ids.length&&(saved.gateOpen??Number.isFinite(saved.openAt));
  run.aperture=run.gateOpen?Math.min(1,Math.max(0,saved.aperture??1)):0;
  const chute=Array.isArray(saved.chute)?saved.chute:[];
  run.chute=chute.filter(item=>item&&validBall(item.ball)&&order[item.place]===item.ball.id&&(item.cupAt===null||Number.isFinite(item.cupAt)));
+ if(run.chute.length){run.gateOpen=false;run.aperture=0}
  bodies=saved.balls.map(b=>({...b,arrival:0,entering:false}));mixer=run;
 }
 
@@ -1279,11 +1274,11 @@ function tickNoise(offset,hz,amp,length,q=.8){
  src.connect(filter);filter.connect(env);env.connect(machineBus);src.start(t,Math.random());src.stop(t+length);
  src.onended=()=>{src.disconnect();filter.disconnect();env.disconnect()};
 }
-function runBed(kind){
+function runReelMotor(){
  if(bed||!machineBus)return;
  const src=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain(),t=context.currentTime;
- src.buffer=dryNoise();src.loop=true;filter.type='bandpass';filter.Q.value=kind==='air'?.71:1.3;filter.frequency.value=kind==='air'?1050:390;
- gain.gain.setValueAtTime(.0001,t);gain.gain.setTargetAtTime(kind==='air'?.24:.12,t,.06);
+ src.buffer=dryNoise();src.loop=true;filter.type='bandpass';filter.Q.value=1.3;filter.frequency.value=390;
+ gain.gain.setValueAtTime(.0001,t);gain.gain.setTargetAtTime(.12,t,.06);
  src.connect(filter);filter.connect(gain);gain.connect(machineBus);src.start();src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect()};bed={src,filter,gain};
 }
 function wheelBling(at,index){
@@ -1317,7 +1312,7 @@ function startDrawAudio(run){
   }else if(mode==='reels'){
    if(elapsed<170){tickNoise(0,470,.48,.10);note(0,150,.17,.09,'triangle',54);tickNoise(.085,1800,.20,.045)}
    run.audio.latches=run.lanes.map(lane=>elapsed>=lane.duration);
-   if(!run.reduced&&run.audio.latches.some(done=>!done))runBed('reels');
+   if(!run.reduced&&run.audio.latches.some(done=>!done))runReelMotor();
   }else if(run.reduced)tickNoise(0,1250,.15,.09);
  };
  if(context.state==='running')boot();else context.resume().then(boot).catch(()=>{});
@@ -1331,8 +1326,6 @@ function soundFrame(run,now){
   if(run.winner!==null&&now-run.start>=run.end&&!a.chimed){a.chimed=true;note(0,1046.5,.14,.42);note(.10,1318.5,.095,.48)}
  }else if(mode==='ball'){
   if(!run.reduced&&bodies.length){
-   runBed('air');const air=airField(run.air,run.time),t=context.currentTime;
-   bed.filter.frequency.setTargetAtTime(850+750*air.power,t,.07);bed.gain.gain.setTargetAtTime(.155+.19*Math.min(1.4,air.power),t,.08);
    if(impactFrame.wall>110&&now-a.wallAt>55){pingBall(impactFrame.wall,true);a.wallAt=now}
    if(impactFrame.ball>130&&now-a.ballAt>67){pingBall(impactFrame.ball,false);a.ballAt=now}
   }
@@ -1495,7 +1488,7 @@ function paintWheelLamps(g,ids,angle,run){
 
 const machineHelp={
  wheel:['Prize wheel','Select Start to spin. Select Stop to slow the wheel. Each team has a matching bulb around the rim. With two teams left, the pointer picks who presents first. The other team takes the last place.'],
- ball:['Ball machine','The balls are always bouncing. Start opens the gate. Stop closes it. While it is open, each ball that bounces through reveals its team and takes the next place.'],
+ ball:['Ball machine','Select Start to release one ball. The outlet draws in a nearby ball and closes as it passes. Select Start again for the next team. Stop cancels an opening before a ball crosses.'],
  reels:['Number reels','Select Start or pull the lever to spin. Select Stop or pull again to finish. The three reels slow down one by one. Three 7s means Team 7.']
 };
 function updateModeView(){
@@ -1552,14 +1545,15 @@ function syncControls(){
  const active=isBall?mixer?.gateOpen:!!spin;
  const action=over?'Reveal order':active?'Stop':'Start';
  for(const key of ['go','lever','pull','wheelFace']){
-  $(key).disabled=braking||waitingForBalls||over&&busy||!valid;
+  $(key).disabled=braking||waitingForBalls||isBall&&busy&&!active||over&&busy||!valid;
   $(key).setAttribute('aria-label',action);
  }
  $('go').textContent=action;$('pull').textContent=over?'Order':action;
  $('newDraw').disabled=busy||!order.length;$('error').hidden=valid;input.setAttribute('aria-invalid',String(!valid));
  let status=lastTeam?ordinal(order.length)+' · Team '+lastTeam:'Ready to draw';
  if(waitingForBalls)status='Loading balls…';
- else if(isBall&&!over)status=(active?'Gate open':'Gate closed')+' · '+bodies.length+(bodies.length===1?' ball':' balls');
+ else if(isBall&&mixer?.chute.length)status='Delivering Team '+mixer.chute[0].ball.id;
+ else if(isBall&&!over)status=(active?'Drawing one ball':'Gate closed')+' · '+bodies.length+(bodies.length===1?' ball':' balls');
  else if(spin)status=braking?'Slowing down…':ordinal(order.length+1)+' to present';
  $('liveName').textContent=status;
  if(wheelPair&&mode==='wheel'&&over)$('liveName').textContent=ordinal(total-1)+' · Team '+wheelPair[0]+'  /  '+ordinal(total)+' · Team '+wheelPair[1];
