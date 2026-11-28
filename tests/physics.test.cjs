@@ -100,3 +100,33 @@ test('a closing gate sends a ball still inside the mouth back into the drum', ()
   assert.equal(physics.crossing(trace,.4),Infinity);
   assert(Number.isFinite(physics.crossing(trace,1)));
 });
+
+test('closed-gate mixing stays energetic in the last minute of a two-minute run', () => {
+  for(const count of [1,9,15]){
+    const balls=Array.from({length:count},(_,i)=>({
+      ...ball(i+1,475+i%3*88,170+Math.floor(i/3)*81),vx:i%2?520:-520,vy:1470,
+    }));
+    const speeds=[];
+    for(let step=0;step<Math.round(120/timeStep);step++){
+      const t=step*timeStep;
+      const out=chamberStep(balls,timeStep,physics.airField(air,t),false);
+      assert.equal(out,null);
+      if(t>=60 && step%24===0){
+        const mean=balls.reduce((sum,b)=>sum+Math.hypot(b.vx,b.vy),0)/count;
+        speeds.push(mean/(2*radius));
+      }
+    }
+    speeds.sort((a,b)=>a-b);
+    assert(speeds[Math.floor(speeds.length/2)]>=9,'median speed in ball diameters per second');
+  }
+});
+
+test('opening the gate preserves the flight of a ball away from the outlet', () => {
+  const closed={...ball(1,530,220),vx:600,vy:400},opened={...closed};
+  for(let k=0;k<30;k++){
+    const field=physics.airField(air,k*timeStep);
+    chamberStep([closed],timeStep,field,false);
+    chamberStep([opened],timeStep,field,true);
+    assert.deepEqual(opened,closed);
+  }
+});

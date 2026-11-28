@@ -659,25 +659,29 @@ function airField(air,t){
  const drift=gust(air.phase,index)*(1-s)+gust(air.phase,index+1)*s;
  const sway=Math.sin(air.phase+t*air.rate*2.30)*.68+Math.sin(air.swing+t*2.83)*.32;
  const surge=.50+.50*(.5+.5*Math.sin(air.beat+t*2.84+Math.sin(air.swing+t*.91)));
- return {tilt:sway*.94+drift*.83+air.bias+.15,power:air.power*surge*(1+.16*Math.sin(air.swing+t*6.73)),shift:Math.sin(air.swing+t*2.13)*45};
+ return {pulse:.5+.5*Math.sin(t*8.9+air.beat),tilt:sway*.94+drift*.83+air.bias+.15,power:air.power*surge*(1+.16*Math.sin(air.swing+t*6.73)),shift:Math.sin(air.swing+t*2.13)*45};
 }
 function driveBall(ball,air,dt){
- let ax=-1.1*ball.vx,ay=gravity-.22*ball.vy;
+ let ax=0,ay=gravity;
  if(air){
-  const height=Math.max(0,Math.min(1,(glass.y+glass.ry-ball.y)/(2*glass.ry)));
-  const jetX=glass.x+air.shift+air.tilt*height*155,width=74+height*68;
-  const offset=ball.x-jetX,core=Math.exp(-.5*(offset/width)**2);
-  const up=5000*air.power*(1-.78*height)*core;
-  // The central plume rises, spreads under the lid and recirculates at the sides.
-  const windX=core*air.tilt*(680+height*860)+offset*(height*5.1-1.9)+height*(85+260*air.tilt);
-  const windY=-up+(1-core)*height*1010;
-  const response=1.35+2.35*core;
-  ax=response*(windX-ball.vx);ay=gravity+response*(windY-ball.vy);
+  // Most of the chamber is a low-drag ballistic flight. Only the lower
+  // plume does appreciable work as a ball passes the powered floor jets.
+  const depth=Math.max(0,Math.min(1,(ball.y-glass.y-83)/129));
+  const plume=depth*depth*(3-2*depth);
+  const offset=(ball.x-glass.x-air.shift-air.tilt*48)/78;
+  const jet=plume*Math.exp(-.5*offset*offset);
+  const flow=jet*16*(.02+.98*(air.pulse??1)**2);
+  const upward=6200*(.82+.33*air.power);
+  ax=flow*(air.tilt*2450-ball.vx)+680*air.tilt-.003*ball.vx;
+  ay+=flow*(-upward-ball.vy)-.003*ball.vy;
+ }else{
+  ax=-1.1*ball.vx;ay-=.22*ball.vy;
  }
+ ball.x+=dt*(ball.vx+.5*ax*dt);ball.y+=dt*(ball.vy+.5*ay*dt);
  ball.vx+=ax*dt;ball.vy+=ay*dt;
- ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
- ball.angle+=ball.omega*dt;ball.omega*=Math.exp(-dt*.42);
+ ball.angle+=ball.omega*dt;ball.omega*=Math.exp(-dt*.16);
 }
+
 function bounce(ball,nx,ny,depth,restitution,friction){
  ball.x+=nx*depth;ball.y+=ny*depth;
  const inbound=ball.vx*nx+ball.vy*ny;if(inbound>=0)return;
@@ -703,7 +707,7 @@ function closedGlass(ball,wind,bladeTip,impacts){
    const nx=dx/(rx*rx),ny=dy/(ry*ry),len=Math.hypot(nx,ny);
    const penetration=(1-1/distance)*Math.hypot(dx,dy);
    if(impacts)impacts.wall=Math.max(impacts.wall,(ball.vx*nx+ball.vy*ny)/len);
-   bounce(ball,-nx/len,-ny/len,penetration,wind?.92:.28,.13);
+   bounce(ball,-nx/len,-ny/len,penetration,wind?.999:.28,wind?.001:.13);
   }
  }
  if(dx>85&&dy>10){
@@ -712,11 +716,11 @@ function closedGlass(ball,wind,bladeTip,impacts){
    const length=(bladeTip.x-lipTop.x)*gateAlong.x+(bladeTip.y-lipTop.y)*gateAlong.y;
    if(along>=0&&along<=length){
     const depth=radius+gateDistance(ball.x,ball.y);
-    if(depth>0)bounce(ball,-gateNormal.x,-gateNormal.y,depth,wind?.76:.32,.14);
-   }else hitRail(ball,lipTop,bladeTip,wind?.76:.32);
+    if(depth>0)bounce(ball,-gateNormal.x,-gateNormal.y,depth,wind?.999:.32,wind?.001:.14);
+   }else hitRail(ball,lipTop,bladeTip,wind?.999:.32,wind?.001:.17);
   }
-  hitRail(ball,lipTop,upperGuide,.48);
-  hitRail(ball,lipBottom,railBend,.36);
+  hitRail(ball,lipTop,upperGuide,wind?.998:.48,wind?.001:.17);
+  hitRail(ball,lipBottom,railBend,wind?.998:.36,wind?.001:.17);
  }
 }
 function collide(a,b,wind,impacts){
@@ -727,10 +731,10 @@ function collide(a,b,wind,impacts){
  const relative=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
  if(relative<=0)return;
  if(impacts)impacts.ball=Math.max(impacts.ball,relative);
- const impulse=.5*(1+(wind?.89:Math.min(.43,relative/500)))*relative;
+ const impulse=.5*(1+(wind?.999:Math.min(.43,relative/500)))*relative;
  a.vx-=impulse*nx;a.vy-=impulse*ny;b.vx+=impulse*nx;b.vy+=impulse*ny;
  const tx=-ny,ty=nx,slip=(a.vx-b.vx)*tx+(a.vy-b.vy)*ty+radius*(a.omega+b.omega);
- const grip=Math.sign(slip)*Math.min(Math.abs(slip)/6,.09*impulse);
+ const grip=Math.sign(slip)*Math.min(Math.abs(slip)/6,(wind?.001:.09)*impulse);
  a.vx-=grip*tx;a.vy-=grip*ty;b.vx+=grip*tx;b.vy+=grip*ty;
  a.omega-=2*grip/radius;b.omega-=2*grip/radius;
 }
@@ -754,7 +758,17 @@ function chamberStep(list,dt,air,aperture,impacts=null){
  }
  if(!aperture)return null;
  let first=null,fraction=Infinity;
- for(const b of list){const f=crossing(b,aperture);if(f<fraction){first=b;fraction=f}}
+ for(const b of list){
+  const f=crossing(b,aperture);
+  if(Number.isFinite(f)){
+   if(f<fraction){first=b;fraction=f}
+  }else{
+   // A fast glancing contact can clear the plane between two samples
+   // while the sphere still overlaps the rim at the crossing instant.
+   const depth=gateDistance(b.x,b.y);
+   if(depth>0)bounce(b,-gateNormal.x,-gateNormal.y,depth+.001,.94,.012);
+  }
+ }
  return first;
 }
 function chuteStep(b){
@@ -1015,9 +1029,10 @@ function populate(enter=false,preserve=false){
  bodies=sequence.map((id,i)=>{
   if(old.has(id))return old.get(id);
   const base=spots[i];
-  const b={x:base.x,y:base.y,id,shell:id,vx:0,vy:0,angle:((id*13)%33-16)*.012,omega:0,arrival:0,entering:false};
+  const sideSpeed=(randomIndex(2)?1:-1)*(360+randomIndex(481));
+  const b={x:base.x,y:base.y,id,shell:id,vx:sideSpeed,vy:1350+randomIndex(451),angle:((id*13)%33-16)*.012,omega:0,arrival:0,entering:false};
   if(enter){
-   b.x=glass.x+[0,-70,69,-37,40][i%5];b.y=96;b.vx=(randomIndex(101)-50);b.vy=170;
+   b.x=glass.x+[0,-70,69,-37,40][i%5];b.y=96;
    b.arrival=next;b.entering=true;next+=145;
   }
   return b;
@@ -1027,8 +1042,10 @@ function populate(enter=false,preserve=false){
 function entryStage(b,now){
  if(!b.entering)return true;
  const elapsed=now-b.arrival;if(elapsed<0)return false;
- const t=Math.min(1,elapsed/240);b.y=96+52*t*t;
- if(t>=1){b.entering=false;b.vy=425;settleUntil=Math.max(settleUntil,now+1600)}
+ const inletSpeed=280,duration=104000/(inletSpeed+b.vy);
+ const t=Math.min(1,elapsed/duration),seconds=t*duration/1000;
+ b.y=96+seconds*(inletSpeed+(b.vy-inletSpeed)*t/2);
+ if(t>=1){b.entering=false;settleUntil=Math.max(settleUntil,now+1600)}
  return !b.entering;
 }
 // Each particle is one undrawn team. Coordinates follow the photograph at 1536 × 1024.
