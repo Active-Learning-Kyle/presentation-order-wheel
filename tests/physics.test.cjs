@@ -72,3 +72,20 @@ test('a ball at the open lip can pass on the first step', () => {
   b.vx = 120 * physics.gateNormal.x; b.vy = 120 * physics.gateNormal.y;
   assert.equal(chamberStep([b], timeStep, physics.airField(air, 0), true), b);
 });
+
+test('air keeps balls moving behind a closed gate; opening it allows a natural exit', () => {
+  const list=[ball(1,470,345),ball(2,565,350),ball(3,625,440)];
+  let fast=0;
+  for(let k=0;k<20000;k++){
+    const field=physics.airField(air,k*timeStep);
+    assert.equal(chamberStep(list,timeStep,field,false),null);
+    assert(list.every(b=>gateDistance(b.x,b.y)<0));
+    if(list.some(b=>Math.hypot(b.vx,b.vy)>250))fast++;
+  }
+  assert(fast>4000);
+  for(let k=20000;k<40000;k++){
+    const out=chamberStep(list,timeStep,physics.airField(air,k*timeStep),true);
+    if(out){assert(Number.isFinite(physics.crossing(out)));return}
+  }
+  assert.fail('no outward crossing after opening the gate');
+});
