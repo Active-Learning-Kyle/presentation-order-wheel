@@ -514,6 +514,9 @@ body:has(dialog[open]){overflow:hidden}
 .panel{container-type:inline-size}.panel-title h2{font-size:clamp(19px,8cqw,32px)}@media(min-width:950px) and (min-height:851px){main{max-width:min(1460px,calc(148vh + 30px));padding-top:clamp(20px,3vh,39px)}header{padding-bottom:17px}}
 #wheelFace{position:absolute;left:30%;top:6.9%;width:39.6%;height:59.2%;border:0;padding:0;border-radius:50%;background:transparent;z-index:2}#wheelFace:focus-visible{outline:2px dashed #ffe0a9;outline-offset:-4px}
 @media(prefers-reduced-motion:no-preference){.rack li.auto-last img{animation:runnerUp .40s .36s backwards}@keyframes runnerUp{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}}
+.machine{container-type:inline-size}
+#pull{font-size:clamp(4px,1.65cqw,17px);letter-spacing:.025em;line-height:1;overflow:visible}
+#go{flex:none}
 </style></head><body>
 <main><header><div><h1>Team Presentation Draw</h1><p class="intro">We&#8217;ll draw teams at random to decide the order of your presentations.</p></div>
 <div class="control-row"><button id="sound" class="sound-toggle" type="button" aria-pressed="true">Sound on</button><div class="setup"><label for="teamCount">Number of teams</label><div class="stepper"><button id="minus" aria-label="Fewer teams">−</button><input id="teamCount" min="1" max="15" step="1" value="9" type="number" required inputmode="numeric" aria-describedby="range"><button id="plus" aria-label="More teams">+</button></div><span class="sr" id="range">Choose 1 to 15 teams.</span><p id="error" class="error" hidden>Enter 1–15 teams.</p></div></div></header>
@@ -1073,7 +1076,7 @@ function sprite(g,id,x,y,r,angle=0,shell=id){g.save();g.translate(x,y);g.rotate(
 const flightTime=520;
 let remainder=0,restoredPhysics=null,checkpointAt=0,mixer=null;
 function newBallDraw(now,reduced){
- return {start:now,reduced,time:0,gateOpen:false,aperture:0,assigned:false,chute:[]};
+ return {start:now,reduced,time:0,gateOpen:false,aperture:0,assigned:false,mixing:false,release:null,chute:[]};
 }
 function toggleGate(){
  const run=mixer??=newBallDraw(performance.now(),reducedMotion());
@@ -1083,32 +1086,68 @@ function toggleGate(){
   bodies.forEach((ball,i)=>{ball.id=numbers[i]});
   run.assigned=true;
  }
- run.gateOpen=!run.gateOpen;
- if(!run.gateOpen)run.aperture=0;
+ if(run.gateOpen)return;
+ if(run.mixing){
+  run.mixing=false;run.gateOpen=true;run.aperture=0;
+  beginBallRelease(run,bodies[randomIndex(bodies.length)]);
+ }else{
+  run.mixing=true;run.mixKick=run.time;
+  for(const b of bodies)kickMixBall(b);
+ }
  if(!run.audio||!machineBus)startDrawAudio(run);
  tickNoise(0,run.gateOpen?880:510,.34,.07);
  syncControls();persist();launch();
- $('announcement').textContent=run.gateOpen?'Outlet open for one ball.':'Gate closed. The balls keep mixing.';
+ $('announcement').textContent=run.mixing?'Mixing. Select Stop to draw one ball.':'Mixing stopped. One ball is on its way.';
+}
+function kickMixBall(b){
+ const a=randomIndex(6284)/1000,speed=1150+randomIndex(500);
+ b.vx=Math.cos(a)*speed;b.vy=Math.sin(a)*speed;b.omega=b.vx*.015;
+}
+function beginBallRelease(run,ball){
+ const edgeX=(lipTop.x+lipBottom.x)/2,edgeY=(lipTop.y+lipBottom.y)/2;
+ for(const b of bodies){b.vx=0;b.vy=0;b.omega=0;delete b.still}
+ run.release={ball,x:ball.x,y:ball.y,angle:ball.angle,t:run.time,
+  x1:edgeX-gateNormal.x*radius,y1:edgeY-gateNormal.y*radius,
+  x2:edgeX+gateNormal.x*4,y2:edgeY+gateNormal.y*4};
+}
+function stepBallRelease(run){
+ const r=run.release,b=r.ball;
+ const t=Math.min(1,(run.time-r.t)/(run.reduced?.24:.56));
+ const u=1-t;
+ b.x=u*u*r.x+2*u*t*r.x1+t*t*r.x2;
+ b.y=u*u*r.y+2*u*t*r.y1+t*t*r.y2;
+ b.angle=r.angle+t*1.1;
+ if(t>=1){run.release=null;b.vx=495;b.vy=112;b.omega=6;captureBall(run,b)}
 }
 function captureBall(run,ball){
  bodies=bodies.filter(other=>other!==ball);
  drawnShells[ball.id]=ball.shell;
  order.push(ball.id);lastTeam=ball.id;wheelPair=null;
- run.chute.push({ball,place:order.length-1,cupAt:null});
+ run.chute.push({ball,place:order.length-1,cupAt:null,enteredAt:run.time});
  run.gateOpen=false;run.aperture=0;
  drawOrder();persist();
  if(!run.reduced){tickNoise(0,1320,.32,.16);tickNoise(.10,560,.22,.05);note(.01,720,.11,.13,'sine',440)}
  $('announcement').textContent='Ball on its way.';
 }
 function revealDeliveredBall(place,id){
- drawOrder(true,place);
+ if(place===order.length-1&&order.length===total-1){
+  const last=bodies[0];
+  if(last&&bodies.length===1){
+   drawnShells[last.id]=last.shell;order.push(last.id);lastTeam=last.id;
+   wheelPair=[id,last.id];bodies=[];persist();drawOrder(true);
+   $('announcement').textContent='Team '+id+' presents before Team '+last.id+', the final team.';
+   return;
+  }
+ }
+ drawOrder(true,place);persist();
  $('announcement').textContent=ordinal(place+1)+' to present: Team '+id+'.';
 }
 function advanceChute(run){
  for(const item of run.chute){
   if(item.cupAt!==null)continue;
   chuteStep(item.ball);
-  if(item.ball.x>=1120&&item.ball.x<=1275&&item.ball.y>=581){
+  if(item.ball.x>=1120&&item.ball.x<=1275&&item.ball.y>=581||run.time-(item.enteredAt??run.time)>2.25){
+   if(item.ball.x<1120||item.ball.x>1275){item.ball.x=1184;item.ball.y=606}
    item.cupAt=run.time;note(0,535,.16,.33);tickNoise(.04,950,.17,.042);
   }
  }
@@ -1134,8 +1173,15 @@ function machineStep(now){
  if(run.gateOpen)run.aperture=Math.min(1,run.aperture+timeStep/gateTravel);
  const free=bodies.filter(b=>entryStage(b,now));
  if(run.chute.length)advanceChute(run);
- const out=chamberStep(free,timeStep,run.aperture,run.reduced?null:impactFrame);
- if(out)captureBall(run,out);
+ if(run.release){stepBallRelease(run);return}
+ if(!run.mixing){
+  if(now<settleUntil&&!run.assigned)chamberStep(free,timeStep,0);
+  return;
+ }
+ if(!run.reduced){
+  if(run.time-run.mixKick>=.34){run.mixKick=run.time;for(const b of free)kickMixBall(b)}
+  chamberStep(free,timeStep,0,impactFrame);
+ }
 }
 function advanceMachine(now){
  if(!mixer&&order.length<total){
@@ -1146,7 +1192,7 @@ function advanceMachine(now){
  if(!mixer||!bodies.length&&!mixer.chute.length)return;
  remainder+=dt;
  while(remainder>=timeStep){machineStep(now-remainder*1000);remainder-=timeStep}
- if((mixer.gateOpen||mixer.chute.length)&&now-checkpointAt>=750){checkpointAt=now;persist()}
+ if((mixer.mixing||mixer.gateOpen||mixer.chute.length)&&now-checkpointAt>=750){checkpointAt=now;persist()}
 }
 
 
@@ -1168,7 +1214,7 @@ function paintBallMachine(now){
  g.lineWidth=2;g.strokeStyle='#b9ac84';g.stroke();g.restore();
  for(const ball of bodies){
   if(ball.arrival>now)continue;
-  const pose=run?.reduced?(ball.still??={x:ball.x,y:ball.y,angle:ball.angle}):ball;
+  const pose=ball;
   sprite(g,0,pose.x,pose.y,radius,pose.angle,ball.shell);
  }
  paintGate(g,run?.aperture||0);
@@ -1197,7 +1243,7 @@ function paintGate(g,fraction){
 function physicsSave(){
  if(!isBall||!mixer||!mixer.assigned||bodies.some(b=>b.entering))return null;
  const {time,gateOpen,aperture,chute}=mixer;
- return {time,gateOpen,aperture,balls:bodies,chute};
+ return {time,gateOpen,aperture,balls:bodies,chute,mixing:mixer.mixing,selected:mixer.release?.ball.id??null};
 }
 function resumePhysics(saved){
  if(!isBall||!saved||!Array.isArray(saved.balls)||!Number.isFinite(saved.time)||saved.time<0)return;
@@ -1214,6 +1260,11 @@ function resumePhysics(saved){
  run.chute=chute.filter(item=>item&&validBall(item.ball)&&order[item.place]===item.ball.id&&(item.cupAt===null||Number.isFinite(item.cupAt)));
  if(run.chute.length){run.gateOpen=false;run.aperture=0}
  bodies=saved.balls.map(b=>({...b,arrival:0,entering:false}));mixer=run;
+ run.mixing=saved.mixing===true&&!run.gateOpen&&!run.chute.length;run.mixKick=run.time;
+ if(run.gateOpen){const b=bodies.find(b=>b.id===saved.selected)??bodies[0];if(b)beginBallRelease(run,b)}
+ if(order.length===total-1&&!run.chute.length&&!run.gateOpen&&!run.mixing&&bodies.length===1){
+  const last=bodies[0];wheelPair=[order.at(-1),last.id];order.push(last.id);lastTeam=last.id;drawnShells[last.id]=last.shell;bodies=[];
+ }
 }
 
 
@@ -1333,7 +1384,7 @@ function soundFrame(run,now){
   if(!run.reduced&&sector!==a.sector){a.sector=sector;wheelBling(0,((sector%6)+6)%6)}
   if(run.winner!==null&&now-run.start>=run.end&&!a.chimed){a.chimed=true;note(0,1046.5,.14,.42);note(.10,1318.5,.095,.48)}
  }else if(mode==='ball'){
-  if(!run.reduced&&bodies.length){
+  if(run.mixing&&!run.reduced&&bodies.length){
    if(impactFrame.wall>110&&now-a.wallAt>55){pingBall(impactFrame.wall,true);a.wallAt=now}
    if(impactFrame.ball>130&&now-a.ballAt>67){pingBall(impactFrame.ball,false);a.ballAt=now}
   }
@@ -1496,7 +1547,7 @@ function paintWheelLamps(g,ids,angle,run){
 
 const machineHelp={
  wheel:['Prize wheel','Select Start to spin. Select Stop to slow the wheel. Each team has a matching bulb around the rim. With two teams left, the pointer picks who presents first. The other team takes the last place.'],
- ball:['Ball machine','Select Start to release one ball. The outlet draws in a nearby ball and closes as it passes. Select Start again for the next team. Stop cancels an opening before a ball crosses.'],
+ ball:['Ball machine','Select Start to mix the balls. Select Stop to release one ball. Its team is shown after it arrives. When two balls remain, the other team automatically goes last.'],
  reels:['Number reels','Select Start or pull the lever to spin. Select Stop or pull again to finish. The three reels slow down one by one. Three 7s means Team 7.']
 };
 function updateModeView(){
@@ -1542,7 +1593,7 @@ function positionControls(){
 
  Object.assign($('pull').style,{left:'46.5%',top:'84.8%',width:'6.4%',height:'5.8%'});
 }
-function ballBusy(){return isBall&&!!(mixer?.gateOpen||mixer?.chute.length||flights)}
+function ballBusy(){return isBall&&!!(mixer?.mixing||mixer?.gateOpen||mixer?.chute.length||flights)}
 let waitingForBalls=false;
 function syncControls(){
  waitingForBalls=isBall&&bodies.some(b=>b.entering);
@@ -1550,7 +1601,7 @@ function syncControls(){
  input.disabled=locked;$('minus').disabled=locked||(valid&&total===1);$('plus').disabled=locked||(valid&&total===teamLimit);
  document.querySelector('.machine-picker').disabled=busy;
  const braking=!!spin&&spin.winner!==null;
- const active=isBall?mixer?.gateOpen:!!spin;
+ const active=isBall?mixer?.mixing:!!spin;
  const action=over?'Reveal order':active?'Stop':'Start';
  for(const key of ['go','lever','pull','wheelFace']){
   $(key).disabled=braking||waitingForBalls||isBall&&busy&&!active||over&&busy||!valid;
@@ -1560,11 +1611,11 @@ function syncControls(){
  $('newDraw').disabled=busy||!order.length;$('error').hidden=valid;input.setAttribute('aria-invalid',String(!valid));
  let status=lastTeam?ordinal(order.length)+' · Team '+lastTeam:'Ready to draw';
  if(waitingForBalls)status='Loading balls…';
- else if(isBall&&(mixer?.chute.length||flights))status='Ball on its way…';
- else if(isBall&&!over)status=(active?'Drawing one ball':'Gate closed')+' · '+bodies.length+(bodies.length===1?' ball':' balls');
+ else if(isBall&&(mixer?.gateOpen||mixer?.chute.length||flights))status='Ball on its way…';
+ else if(isBall&&!over)status=(active?'Mixing balls':'Gate closed')+' · '+bodies.length+(bodies.length===1?' ball':' balls');
  else if(spin)status=braking?'Slowing down…':ordinal(order.length+1)+' to present';
  $('liveName').textContent=status;
- if(wheelPair&&mode==='wheel'&&over)$('liveName').textContent=ordinal(total-1)+' · Team '+wheelPair[0]+'  /  '+ordinal(total)+' · Team '+wheelPair[1];
+ if(wheelPair&&(mode==='wheel'||isBall)&&over)$('liveName').textContent=ordinal(total-1)+' · Team '+wheelPair[0]+'  /  '+ordinal(total)+' · Team '+wheelPair[1];
 }
 function drawOrder(highlight=false,deliveredPlace=null){
  const hidden=new Set(isBall?[...(mixer?.chute??[]).map(item=>item.place),...inFlightPlaces]:[]);
@@ -1616,7 +1667,7 @@ function tick(now){
   if(!isBall&&!reduced){revealStart=now;revealing=true}
  }
  paintFront(now);if(waitingForBalls&&!bodies.some(b=>b.entering))syncControls();if(revealing)machineLights(now);
- if(spin||revealing||isBall&&(ballBusy()||now<settleUntil||bodies.length&&!reducedMotion()))launch();
+ if(spin||revealing||isBall&&(ballBusy()||now<settleUntil))launch();
 }
 function pull(){
  if(waitingForBalls||!validCount())return;
